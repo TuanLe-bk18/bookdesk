@@ -15,6 +15,10 @@ import type {
   GlossaryEntry,
   CostOverview,
   ProviderCost,
+  FileCostEstimate,
+  FileCostRecord,
+  ModelCostRecord,
+  UsageStatsResponse,
   PublishingProfile,
   BookProject,
   BookListItem,
@@ -154,6 +158,11 @@ function mapV2Job(data: Record<string, unknown>): TranslationJob {
     _qualityScore: data.quality_score as number | undefined,
     _qualityLevel: data.quality_level as string | undefined,
     _currentStage: data.current_stage as string | undefined,
+    provider: (data.provider as string) || undefined,
+    model: (data.model as string) || undefined,
+    thinking_level: (data.thinking_level as string) || undefined,
+    usage_stats: (data.usage_stats as UsageStatsResponse) || undefined,
+    technical_params: (data.technical_params as Record<string, unknown>) || undefined,
   };
 }
 
@@ -170,7 +179,10 @@ export const jobs = {
       "output_formats",
       request.output_formats ? request.output_formats.join(",") : "docx",
     );
-    if (request.profile_id) formData.append("profile_id", request.profile_id);
+    formData.append("profile_id", request.profile_id || "auto");
+    if (request.provider) formData.append("provider", request.provider);
+    if (request.model) formData.append("model", request.model);
+    if (request.thinking_level) formData.append("thinking_level", request.thinking_level);
     if (request.engine_id && request.engine_id !== "auto")
       formData.append("engine", request.engine_id);
     if (request.cover_template)
@@ -728,6 +740,36 @@ export const dashboard = {
   async getLanguagePairs(): Promise<Record<string, number>> {
     return apiFetch("/api/dashboard/language-pairs");
   },
+
+  async estimateFile(
+    file: File,
+    options?: {
+      source_lang?: string;
+      target_lang?: string;
+      thinking_level?: string;
+      model?: string;
+    }
+  ): Promise<FileCostEstimate> {
+    const form = new FormData();
+    form.append("file", file);
+    if (options?.source_lang) form.append("source_lang", options.source_lang);
+    if (options?.target_lang) form.append("target_lang", options.target_lang);
+    if (options?.thinking_level) form.append("thinking_level", options.thinking_level);
+    if (options?.model) form.append("model", options.model);
+
+    return apiFetch("/api/dashboard/estimate-file", {
+      method: "POST",
+      body: form,
+    });
+  },
+
+  async getCostByFile(limit: number = 50): Promise<FileCostRecord[]> {
+    return apiFetch(`/api/dashboard/cost-by-file?limit=${limit}`);
+  },
+
+  async getCostByModel(): Promise<ModelCostRecord[]> {
+    return apiFetch("/api/dashboard/cost-by-model");
+  },
 };
 
 // ─── Profiles ───
@@ -917,7 +959,7 @@ export const batch = {
     formData.append("source_language", sourceLang);
     formData.append("target_language", targetLang);
     formData.append("output_formats", outputFormats.join(","));
-    if (profileId) formData.append("profile_id", profileId);
+    formData.append("profile_id", profileId || "auto");
 
     const res = await fetch(`${API_BASE}/api/v2/batch/create`, {
       method: "POST",

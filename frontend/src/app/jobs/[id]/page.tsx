@@ -17,6 +17,8 @@ import {
   RotateCcw,
   Copy,
   Share2,
+  Brain,
+  ExternalLink,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
@@ -26,7 +28,7 @@ import { QueryError } from "@/components/ui/query-error";
 import { API_BASE } from "@/lib/api/config";
 import { useJob, useCancelJob, useRestartJob } from "@/lib/api/hooks";
 import { jobs as jobsApi } from "@/lib/api/client";
-import { formatDate, statusVariant } from "@/lib/utils";
+import { formatDate, statusVariant, formatCost, formatNumber } from "@/lib/utils";
 import { useLocale } from "@/lib/i18n";
 
 function DownloadButton({ jobId, format, filename }: { jobId: string; format: string; filename: string }) {
@@ -595,6 +597,121 @@ export default function JobDetailPage({
                 ⚠ {fmt.toUpperCase()}: {msg}
               </p>
             ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Technical Parameters & Cost Breakdown */}
+      {(job.usage_stats || job.technical_params || job.model) && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold flex items-center gap-2">
+                <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} strokeWidth={1.5} />
+                Thông số kỹ thuật &amp; Chi phí dịch thuật
+              </h3>
+              <div className="flex items-center gap-2">
+                {job.thinking_level && (
+                  <Badge variant="info">
+                    Thinking: {job.thinking_level}
+                  </Badge>
+                )}
+                {job._outputPaths?.manifest && (
+                  <a
+                    href={`${API_BASE}/api/v2/jobs/${id}/download/manifest`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs px-2.5 py-1 rounded flex items-center gap-1 font-medium transition-colors"
+                    style={{
+                      background: "var(--bg-secondary)",
+                      color: "var(--color-notion-blue)",
+                      border: "1px solid var(--border-default)",
+                    }}
+                  >
+                    <span>Manifest JSON</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {/* Tokens & Cost Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
+                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Model</span>
+                <p className="text-sm font-semibold truncate mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                  {job.model || (job.technical_params?.model as string) || "gemini-3.8-flash"}
+                </p>
+                <span className="text-[11px] text-purple-500">
+                  {job.provider || (job.technical_params?.provider as string) || "vertex-ai"}
+                </span>
+              </div>
+              <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
+                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Thinking Tokens</span>
+                <p className="text-sm font-semibold font-mono text-purple-600 dark:text-purple-400 mt-0.5">
+                  {formatNumber(job.usage_stats?.total_thinking_tokens || 0)}
+                </p>
+                <span className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                  Total: {formatNumber(job.usage_stats?.total_tokens || 0)} tokens
+                </span>
+              </div>
+              <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
+                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Chi phí (USD)</span>
+                <p className="text-sm font-semibold mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                  {formatCost(job.usage_stats?.total_cost_usd ?? job.usage_stats?.estimated_cost_usd ?? 0)}
+                </p>
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                  ~{(job.usage_stats?.total_cost_vnd || Math.round((job.usage_stats?.total_cost_usd ?? job.usage_stats?.estimated_cost_usd ?? 0) * 25100)).toLocaleString("vi-VN")} ₫
+                </span>
+              </div>
+              <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
+                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Thời gian &amp; Lượt gọi</span>
+                <p className="text-sm font-semibold mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                  {(job.usage_stats?.total_elapsed_seconds || 0).toFixed(1)}s
+                </p>
+                <span className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                  {job.usage_stats?.total_calls || 0} API calls
+                </span>
+              </div>
+            </div>
+
+            {/* Token Breakdown details */}
+            {job.usage_stats && (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded text-xs" style={{ background: "var(--bg-secondary)" }}>
+                <span style={{ color: "var(--fg-secondary)" }}>
+                  <strong>Input:</strong> {formatNumber(job.usage_stats.total_input_tokens)}
+                </span>
+                <span style={{ color: "var(--fg-secondary)" }}>
+                  <strong>Thinking:</strong> <span className="font-mono text-purple-600 dark:text-purple-400">{formatNumber(job.usage_stats.total_thinking_tokens)}</span>
+                </span>
+                <span style={{ color: "var(--fg-secondary)" }}>
+                  <strong>Output:</strong> {formatNumber(job.usage_stats.total_output_tokens)}
+                </span>
+                <span style={{ color: "var(--fg-primary)" }}>
+                  <strong>Tổng Billed:</strong> {formatNumber(job.usage_stats.total_tokens)} tokens
+                </span>
+              </div>
+            )}
+
+            {/* Technical Parameters details */}
+            {job.technical_params && Object.keys(job.technical_params).length > 0 && (
+              <div className="space-y-1.5 pt-2" style={{ borderTop: "1px solid var(--border-default)" }}>
+                <span className="text-xs font-medium" style={{ color: "var(--fg-secondary)" }}>
+                  Cấu hình kỹ thuật:
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                  {Object.entries(job.technical_params).map(([key, value]) => (
+                    <div key={key} className="flex items-center justify-between p-1.5 rounded" style={{ background: "var(--bg-secondary)" }}>
+                      <span className="capitalize" style={{ color: "var(--fg-tertiary)" }}>{key.replace(/_/g, " ")}:</span>
+                      <span className="font-medium truncate max-w-[120px]" style={{ color: "var(--fg-primary)" }}>
+                        {typeof value === "object" ? JSON.stringify(value) : String(value)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

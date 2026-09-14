@@ -8,9 +8,10 @@ class GeneralSettingsSchema(BaseModel):
     app_name: str = "AI Publisher Pro"
     source_lang: str = "en"
     target_lang: str = "vi"
-    quality_mode: str = "balanced"
-    provider: str = "openai"
-    model: str = "gpt-4o-mini"
+    quality_mode: str = "quality"
+    provider: str = "gemini"
+    model: str = "gemini-3.8-flash"
+    thinking_level: str = "high"
     theme: str = "system"
     locale: str = "en"
 

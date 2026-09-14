@@ -129,6 +129,17 @@ class TestUnifiedClient:
         assert c._is_retryable_error(ProviderStatus.RATE_LIMITED) is False
         assert c._is_retryable_error(ProviderStatus.ERROR) is True
 
+    def test_vertex_ai_configuration(self, monkeypatch):
+        monkeypatch.setenv("USE_VERTEX_AI", "true")
+        monkeypatch.setenv("VERTEX_PROJECT_ID", "test-project-123")
+        monkeypatch.setenv("VERTEX_LOCATION", "asia-southeast1")
+        monkeypatch.setenv("GEMINI_TEXT_MODEL", "gemini-2.5-pro")
+        c = UnifiedLLMClient()
+        assert c._use_vertex_ai is True
+        assert c._vertex_project_id == "test-project-123"
+        assert c._vertex_location == "asia-southeast1"
+        assert c.PROVIDER_CONFIG["gemini"]["text_model"] == "gemini-2.5-pro"
+
 
 # --------------------------------------------------------------------------- #
 # Fakes for orchestrator-level tests

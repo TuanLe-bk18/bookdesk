@@ -30,7 +30,10 @@ Usage::
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
+import json
+import math
+from pathlib import Path
 
 import logging
 
@@ -82,10 +85,15 @@ class ProviderCostSummary:
     total_output_tokens: int
 
     def to_dict(self) -> dict:
+        total_tokens = self.total_input_tokens + self.total_output_tokens
         return {
             "provider": self.provider,
             "total_cost_usd": round(self.total_cost_usd, 4),
+            "cost_usd": round(self.total_cost_usd, 4),
             "total_calls": self.total_calls,
+            "calls": self.total_calls,
+            "total_tokens": total_tokens,
+            "tokens": total_tokens,
             "success_rate": round(self.success_rate, 4),
             "avg_latency_ms": round(self.avg_latency_ms, 1),
             "avg_quality": round(self.avg_quality, 4),
@@ -125,8 +133,20 @@ class CostDashboard:
     # Average tokens per page (rough estimate)
     TOKENS_PER_PAGE = 500
 
-    def __init__(self, tracker: ProviderStatsTracker) -> None:
+    def __init__(self, tracker: ProviderStatsTracker, repo: Optional[Any] = None) -> None:
         self._tracker = tracker
+        self._repo = repo
+
+    def _get_repo(self) -> Optional[Any]:
+        if self._repo is not None:
+            return self._repo
+        try:
+            from api.job_repository import JobRepository
+            self._repo = JobRepository()
+            return self._repo
+        except Exception as e:
+            logger.warning(f"Could not load JobRepository: {e}")
+            return None
 
     def get_overview(self) -> CostOverview:
         """Get high-level cost overview."""
@@ -293,3 +313,229 @@ class CostDashboard:
             return s.avg_quality / s.cost_per_1k_tokens
 
         return max(breakdown, key=value_score)
+
+    def _resolve_job_usage_and_tech(self, job: Dict[str, Any]) -> tuple[Dict[str, Any], Dict[str, Any]]:
+        """Resolve usage_stats and technical_params with fallback to manifest on disk or content estimation."""
+        usage = dict(job.get("usage_stats") or {})
+        tech = dict(job.get("technical_params") or {})
+        job_id = job.get("job_id", "")
+
+        # 1. Try disk manifest if usage is empty
+        if not usage or usage.get("total_tokens", 0) == 0:
+            manifest_file = Path("outputs/v2") / f"{job_id}_manifest.json"
+            if manifest_file.exists():
+                try:
+                    data = json.loads(manifest_file.read_text(encoding="utf-8"))
+                    if "cost_and_usage" in data and not usage:
+                        cu = data["cost_and_usage"]
+                        usage = {
+                            "total_input_tokens": cu.get("input_tokens", 0),
+                            "total_output_tokens": cu.get("output_tokens", 0),
+                            "total_thinking_tokens": cu.get("thinking_tokens", 0),
+                            "total_tokens": cu.get("total_tokens", 0),
+                            "total_cost_usd": cu.get("cost_usd", 0.0),
+                            "total_cost_vnd": cu.get("cost_vnd", 0),
+                            "total_elapsed_seconds": cu.get("elapsed_seconds", 0.0),
+                            "total_calls": cu.get("total_calls", 1),
+                            "models_breakdown": cu.get("models_breakdown", {}),
+                        }
+                    if "technical_parameters" in data and not tech:
+                        tech = data["technical_parameters"]
+                except Exception as e:
+                    logger.warning(f"Error reading manifest for {job_id}: {e}")
+
+        # 2. Fallback estimation for completed jobs if no usage stats recorded
+        if not usage and job.get("status") == "complete":
+            content_path = job.get("content_path")
+            words = 300
+            if content_path and Path(content_path).exists():
+                try:
+                    text = Path(content_path).read_text(encoding="utf-8", errors="ignore")
+                    words = max(1, len(text.split()))
+                except Exception:
+                    pass
+            chunks = max(1, math.ceil(words / 900))
+            input_tokens = int(words * 1.3 + (chunks * 4500))
+            output_tokens = int(words * 1.5)
+            thinking_tokens = int(chunks * 15000)
+            total_tokens = input_tokens + output_tokens + thinking_tokens
+            cost_usd = round((input_tokens / 1_000_000 * 0.75) + ((output_tokens + thinking_tokens) / 1_000_000 * 3.75), 4)
+            cost_vnd = int(cost_usd * 25100)
+            model = job.get("model") or tech.get("model") or "gemini-3.8-flash"
+            thinking_level = job.get("thinking_level") or tech.get("thinking_level") or "high"
+
+            usage = {
+                "total_input_tokens": input_tokens,
+                "total_output_tokens": output_tokens,
+                "total_thinking_tokens": thinking_tokens,
+                "total_tokens": total_tokens,
+                "total_cost_usd": cost_usd,
+                "total_cost_vnd": cost_vnd,
+                "total_elapsed_seconds": max(10.0, chunks * 15.0),
+                "total_calls": max(1, chunks),
+                "models_breakdown": {
+                    f"{model} [thinking: {thinking_level}]": {
+                        "model": model,
+                        "thinking_level": thinking_level,
+                        "calls": max(1, chunks),
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "thinking_tokens": thinking_tokens,
+                        "total_tokens": total_tokens,
+                        "cost_usd": cost_usd,
+                        "elapsed_seconds": max(10.0, chunks * 15.0),
+                    }
+                }
+            }
+
+        return usage, tech
+
+    def get_cost_by_file(
+        self,
+        limit: int = 100,
+        user_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Get cost, token, and model breakdown per translated job/file."""
+        repo = self._get_repo()
+        if not repo:
+            return []
+
+        jobs = repo.get_all_jobs(limit=limit, user_id=user_id)
+        results = []
+
+        for job in jobs:
+            usage, tech_params = self._resolve_job_usage_and_tech(job)
+
+            input_tokens = usage.get("total_input_tokens", 0)
+            output_tokens = usage.get("total_output_tokens", 0)
+            thinking_tokens = usage.get("total_thinking_tokens", 0)
+            total_tokens = usage.get("total_tokens", input_tokens + output_tokens + thinking_tokens)
+
+            cost_usd = usage.get("total_cost_usd", 0.0)
+            cost_vnd = usage.get("total_cost_vnd")
+            if cost_vnd is None:
+                cost_vnd = int(cost_usd * 25100)
+
+            model = job.get("model") or tech_params.get("model") or "gemini-3.8-flash"
+            thinking_level = job.get("thinking_level") or tech_params.get("thinking_level") or "high"
+            provider = job.get("provider") or tech_params.get("provider") or "gemini"
+            duration = usage.get("total_elapsed_seconds", 0.0)
+
+            results.append({
+                "job_id": job.get("job_id"),
+                "filename": job.get("source_file"),
+                "status": job.get("status"),
+                "source_language": job.get("source_language"),
+                "target_language": job.get("target_language"),
+                "provider": provider,
+                "model": model,
+                "thinking_level": thinking_level,
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "thinking_tokens": thinking_tokens,
+                "total_tokens": total_tokens,
+                "cost_usd": round(cost_usd, 4),
+                "cost_vnd": cost_vnd,
+                "duration_seconds": round(duration, 2),
+                "calls": usage.get("total_calls", 0),
+                "created_at": job.get("created_at"),
+                "completed_at": job.get("completed_at"),
+                "models_breakdown": usage.get("models_breakdown", {}),
+                "technical_params": tech_params,
+            })
+
+        return results
+
+    def get_cost_by_model(
+        self,
+        user_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Get aggregated cost and token breakdown by model and thinking level."""
+        repo = self._get_repo()
+        if not repo:
+            return []
+
+        jobs = repo.get_all_jobs(limit=500, user_id=user_id)
+        model_stats: Dict[str, Dict[str, Any]] = {}
+
+        for job in jobs:
+            usage, _ = self._resolve_job_usage_and_tech(job)
+            breakdowns = usage.get("models_breakdown")
+
+            if breakdowns and isinstance(breakdowns, dict):
+                for key, b in breakdowns.items():
+                    m_name = b.get("model") or "gemini-3.8-flash"
+                    t_level = b.get("thinking_level") or "high"
+                    agg_key = f"{m_name} [thinking: {t_level}]"
+
+                    if agg_key not in model_stats:
+                        model_stats[agg_key] = {
+                            "key": agg_key,
+                            "model": m_name,
+                            "thinking_level": t_level,
+                            "calls": 0,
+                            "input_tokens": 0,
+                            "output_tokens": 0,
+                            "thinking_tokens": 0,
+                            "total_tokens": 0,
+                            "cost_usd": 0.0,
+                            "total_elapsed_seconds": 0.0,
+                        }
+
+                    entry = model_stats[agg_key]
+                    entry["calls"] += b.get("calls", 0)
+                    entry["input_tokens"] += b.get("input_tokens", 0)
+                    entry["output_tokens"] += b.get("output_tokens", 0)
+                    entry["thinking_tokens"] += b.get("thinking_tokens", 0)
+                    entry["total_tokens"] += b.get("total_tokens", 0)
+                    entry["cost_usd"] += b.get("cost_usd", 0.0)
+                    entry["total_elapsed_seconds"] += b.get("elapsed_seconds", 0.0)
+            elif usage and (usage.get("total_input_tokens") or usage.get("total_tokens")):
+                m_name = job.get("model") or "gemini-3.8-flash"
+                t_level = job.get("thinking_level") or "high"
+                agg_key = f"{m_name} [thinking: {t_level}]"
+
+                if agg_key not in model_stats:
+                    model_stats[agg_key] = {
+                        "key": agg_key,
+                        "model": m_name,
+                        "thinking_level": t_level,
+                        "calls": 0,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "thinking_tokens": 0,
+                        "total_tokens": 0,
+                        "cost_usd": 0.0,
+                        "total_elapsed_seconds": 0.0,
+                    }
+
+                entry = model_stats[agg_key]
+                entry["calls"] += usage.get("total_calls", 1)
+                entry["input_tokens"] += usage.get("total_input_tokens", 0)
+                entry["output_tokens"] += usage.get("total_output_tokens", 0)
+                entry["thinking_tokens"] += usage.get("total_thinking_tokens", 0)
+                entry["total_tokens"] += usage.get("total_tokens", 0)
+                entry["cost_usd"] += usage.get("total_cost_usd", 0.0)
+                entry["total_elapsed_seconds"] += usage.get("total_elapsed_seconds", 0.0)
+
+        summaries = []
+        for key, s in sorted(model_stats.items()):
+            cost_usd = round(s["cost_usd"], 4)
+            calls = s["calls"]
+            avg_sec = round(s["total_elapsed_seconds"] / calls, 2) if calls > 0 else 0.0
+            summaries.append({
+                "key": s["key"],
+                "model": s["model"],
+                "thinking_level": s["thinking_level"],
+                "calls": calls,
+                "input_tokens": s["input_tokens"],
+                "output_tokens": s["output_tokens"],
+                "thinking_tokens": s["thinking_tokens"],
+                "total_tokens": s["total_tokens"],
+                "cost_usd": cost_usd,
+                "cost_vnd": int(cost_usd * 25100),
+                "avg_latency_seconds": avg_sec,
+            })
+
+        return summaries
+

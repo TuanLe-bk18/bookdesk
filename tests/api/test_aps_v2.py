@@ -131,7 +131,7 @@ class TestAPSV2Models:
         req = PublishRequest()
         assert req.source_language == "en"
         assert req.target_language == "vi"
-        assert req.profile_id == "novel"
+        assert req.profile_id == "auto"
         assert req.output_formats == ["docx"]
 
     def test_publish_text_request(self):

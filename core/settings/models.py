@@ -16,9 +16,10 @@ class GeneralSettings:
     app_name: str = "AI Publisher Pro"
     source_lang: str = "en"
     target_lang: str = "vi"
-    quality_mode: str = "balanced"  # fast | balanced | quality
-    provider: str = "openai"  # openai | anthropic
-    model: str = "gpt-4o-mini"
+    quality_mode: str = "quality"  # fast | balanced | quality
+    provider: str = "gemini"  # gemini | openai | anthropic | deepseek | auto
+    model: str = "gemini-3.8-flash"
+    thinking_level: str = "high"  # off | low | medium | high
     theme: str = "system"  # light | dark | system
     locale: str = "en"  # en | vi
 

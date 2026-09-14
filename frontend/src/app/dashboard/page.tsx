@@ -1,6 +1,6 @@
 "use client";
 
-import { DollarSign, Cpu, Globe, TrendingDown, FileText, Loader2, ArrowRight } from "lucide-react";
+import { DollarSign, Cpu, Globe, TrendingDown, FileText, Loader2, ArrowRight, Brain } from "lucide-react";
 import Link from "next/link";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,8 +8,9 @@ import { StatCard } from "@/components/ui/stat-card";
 import {
   useCostOverview,
   useProviderCosts,
-  useLanguagePairCosts,
   useJobs,
+  useCostByFile,
+  useCostByModel,
 } from "@/lib/api/hooks";
 import { formatCost, formatNumber, formatDate, statusVariant } from "@/lib/utils";
 import {
@@ -47,46 +48,64 @@ const TOOLTIP_STYLE: React.CSSProperties = {
 export default function DashboardPage() {
   const { data: overview } = useCostOverview();
   const { data: providers } = useProviderCosts();
-  const { data: langPairs } = useLanguagePairCosts();
   const { data: jobsData } = useJobs({ limit: 20 });
+  const { data: fileCosts } = useCostByFile(50);
+  const { data: modelCosts } = useCostByModel();
   const { t } = useLocale();
 
   const allJobs = jobsData?.jobs || [];
   const activeJobs = allJobs.filter((j) => j.status === "processing" || j.status === "pending");
   const recentCompleted = allJobs.filter((j) => j.status === "completed").slice(0, 5);
 
-  const providerList = Array.isArray(providers) ? providers : [];
-  const langPairData = langPairs
-    ? Object.entries(langPairs).map(([pair, cost]) => ({
-        language_pair: pair,
-        cost_usd: cost as number,
+  const providerList = Array.isArray(providers)
+    ? providers.map((p) => ({
+        ...p,
+        cost_usd: p.cost_usd ?? (p as unknown as { total_cost_usd?: number }).total_cost_usd ?? 0,
+        calls: p.calls ?? (p as unknown as { total_calls?: number }).total_calls ?? 0,
+        tokens: p.tokens ?? (
+          ((p as unknown as { total_input_tokens?: number }).total_input_tokens ?? 0) +
+          ((p as unknown as { total_output_tokens?: number }).total_output_tokens ?? 0)
+        ),
       }))
     : [];
 
   return (
     <div className="space-y-6">
-      <h1>{t.dashboard.title}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>{t.dashboard.title}</h1>
+        <div
+          className="text-xs px-3 py-1.5 rounded-full font-medium flex items-center gap-2"
+          style={{
+            background: "rgba(35, 131, 226, 0.1)",
+            color: "var(--color-notion-blue)",
+            border: "1px solid rgba(35, 131, 226, 0.25)",
+          }}
+        >
+          <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+          <span>Google Cloud Vertex AI &bull; gemini-3.8-flash (Thinking: High)</span>
+        </div>
+      </div>
 
       {/* Overview Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
           label={t.dashboard.totalCost}
-          value={formatCost(overview?.total_cost_usd || 0)}
+          value={`${formatCost(overview?.total_cost_usd || 0)} (~${Math.round((overview?.total_cost_usd || 0) * 25100).toLocaleString("vi-VN")} ₫)`}
           icon={DollarSign}
         />
         <StatCard
           label={t.dashboard.totalCalls}
-          value={formatNumber(overview?.total_calls || 0)}
+          value={`${formatNumber(overview?.total_calls || 0)} lượt gọi`}
           icon={Cpu}
         />
         <StatCard
           label={t.dashboard.avgCostPerCall}
-          value={formatCost(overview?.avg_cost_per_call || 0)}
+          value={`${formatCost(overview?.avg_cost_per_call || 0)}/lượt (~${Math.round((overview?.avg_cost_per_call || 0) * 25100).toLocaleString("vi-VN")} ₫)`}
           icon={TrendingDown}
         />
         <StatCard
-          label={t.dashboard.costPer1kTokens}
-          value={formatCost(overview?.avg_cost_per_1k_tokens || 0)}
+          label="Tổng Token đã xử lý"
+          value={`${((overview?.total_tokens || 0) / 1_000_000).toFixed(2)}M tokens`}
           icon={Globe}
         />
       </div>
@@ -201,20 +220,24 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Language Pair Chart */}
+        {/* Model & Thinking Cost Chart */}
         <Card>
           <CardHeader>
-            <h3 className="text-[15px] font-semibold">
-              {t.dashboard.costByLangPair}
+            <h3 className="text-[15px] font-semibold flex items-center gap-2">
+              <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} />
+              Chi phí theo Model &amp; Thinking
             </h3>
           </CardHeader>
           <CardContent>
-            {langPairData.length > 0 ? (
+            {modelCosts && modelCosts.length > 0 ? (
               <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={langPairData}>
+                <BarChart data={modelCosts.map((m) => ({
+                  name: `${m.model} (${m.thinking_level})`,
+                  cost_usd: m.cost_usd,
+                }))}>
                   <XAxis
-                    dataKey="language_pair"
-                    tick={{ fontSize: 12 }}
+                    dataKey="name"
+                    tick={{ fontSize: 11 }}
                   />
                   <YAxis tickFormatter={(v) => formatCost(v)} />
                   <Tooltip
@@ -223,7 +246,7 @@ export default function DashboardPage() {
                   />
                   <Bar
                     dataKey="cost_usd"
-                    fill="rgb(35,131,226)"
+                    fill="rgb(144,101,176)"
                     radius={[4, 4, 0, 0]}
                   />
                 </BarChart>
@@ -327,6 +350,151 @@ export default function DashboardPage() {
                       style={{ color: "var(--fg-primary)" }}
                     >
                       {(p.avg_quality * 100).toFixed(0)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {/* Model & Thinking Level Breakdown */}
+      {modelCosts && modelCosts.length > 0 && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold flex items-center gap-2">
+                <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} />
+                Chi phí theo Model &amp; Thinking Level
+              </h3>
+              <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
+                {modelCosts.length} cấu hình model
+              </span>
+            </div>
+          </CardHeader>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr style={{ background: "var(--bg-secondary)" }}>
+                  <th className="text-left px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Model &amp; Thinking</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Lượt gọi</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Input Tokens</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Thinking Tokens</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Output Tokens</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Tổng Tokens</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí (USD)</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí (VND)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {modelCosts.map((m) => (
+                  <tr
+                    key={m.key}
+                    className="transition-colors duration-100"
+                    style={{ borderBottom: "1px solid var(--border-default)" }}
+                  >
+                    <td className="px-5 py-3 font-medium" style={{ color: "var(--fg-primary)" }}>
+                      <div className="flex items-center gap-2">
+                        <span>{m.model}</span>
+                        <Badge variant="info" className="text-[11px] py-0">
+                          Thinking: {m.thinking_level}
+                        </Badge>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3 text-right" style={{ color: "var(--fg-primary)" }}>
+                      {formatNumber(m.calls)}
+                    </td>
+                    <td className="px-5 py-3 text-right" style={{ color: "var(--fg-secondary)" }}>
+                      {formatNumber(m.input_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono text-purple-600 dark:text-purple-400">
+                      {formatNumber(m.thinking_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right" style={{ color: "var(--fg-secondary)" }}>
+                      {formatNumber(m.output_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-medium" style={{ color: "var(--fg-primary)" }}>
+                      {formatNumber(m.total_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-medium" style={{ color: "var(--fg-primary)" }}>
+                      {formatCost(m.cost_usd)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                      {m.cost_vnd.toLocaleString("vi-VN")} ₫
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {/* File Cost Breakdown */}
+      {fileCosts && fileCosts.length > 0 && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold flex items-center gap-2">
+                <FileText className="w-4 h-4" style={{ color: "var(--color-notion-blue)" }} />
+                Chi phí theo từng File đã dịch
+              </h3>
+              <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
+                {fileCosts.length} tài liệu
+              </span>
+            </div>
+          </CardHeader>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr style={{ background: "var(--bg-secondary)" }}>
+                  <th className="text-left px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>File</th>
+                  <th className="text-left px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Model</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Input / Output</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Thinking Tokens</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Tổng Token</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí USD</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí VND</th>
+                  <th className="text-center px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fileCosts.map((f) => (
+                  <tr
+                    key={f.job_id}
+                    className="transition-colors duration-100"
+                    style={{ borderBottom: "1px solid var(--border-default)" }}
+                  >
+                    <td className="px-5 py-3 font-medium" style={{ color: "var(--fg-primary)" }}>
+                      <Link href={`/jobs/${f.job_id}`} className="hover:underline flex items-center gap-1.5" style={{ color: "var(--color-notion-blue)" }}>
+                        <FileText className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate max-w-[200px]">{f.filename || f.job_id}</span>
+                      </Link>
+                    </td>
+                    <td className="px-5 py-3" style={{ color: "var(--fg-secondary)" }}>
+                      <div className="flex flex-col">
+                        <span className="text-xs font-medium">{f.model}</span>
+                        <span className="text-[11px] text-purple-500">Thinking: {f.thinking_level}</span>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3 text-right text-xs" style={{ color: "var(--fg-secondary)" }}>
+                      {formatNumber(f.input_tokens)} / {formatNumber(f.output_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono text-xs text-purple-600 dark:text-purple-400">
+                      {formatNumber(f.thinking_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-medium" style={{ color: "var(--fg-primary)" }}>
+                      {formatNumber(f.total_tokens)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-medium" style={{ color: "var(--fg-primary)" }}>
+                      {formatCost(f.cost_usd)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
+                      {f.cost_vnd.toLocaleString("vi-VN")} ₫
+                    </td>
+                    <td className="px-5 py-3 text-center">
+                      <Badge variant={statusVariant(f.status)}>{f.status}</Badge>
                     </td>
                   </tr>
                 ))}

@@ -257,6 +257,22 @@ export function useLanguagePairCosts() {
   });
 }
 
+export function useCostByFile(limit: number = 50) {
+  return useQuery({
+    queryKey: ["dashboard-cost-by-file", limit],
+    queryFn: () => dashboard.getCostByFile(limit),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useCostByModel() {
+  return useQuery({
+    queryKey: ["dashboard-cost-by-model"],
+    queryFn: () => dashboard.getCostByModel(),
+    refetchInterval: 30_000,
+  });
+}
+
 // ─── Reader ───
 
 export function useReaderContent(jobId: string | null) {

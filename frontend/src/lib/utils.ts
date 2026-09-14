@@ -5,15 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatCost(usd: number): string {
-  if (usd === 0) return "$0.00";
+export function formatCost(usd?: number | null): string {
+  if (usd == null || isNaN(usd) || usd === 0) return "$0.00";
   if (usd < 0.001) return "<$0.01";
   if (usd < 0.01) return `$${usd.toFixed(3)}`;
   if (usd < 1000) return `$${usd.toFixed(2)}`;
   return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export function formatNumber(n: number): string {
+export function formatNumber(n?: number | null): string {
+  if (n == null || isNaN(n)) return "0";
   return new Intl.NumberFormat().format(n);
 }
 

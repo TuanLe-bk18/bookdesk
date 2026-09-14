@@ -69,16 +69,17 @@ class LLMClientAdapter:
     fallback logic from ai_providers.unified_client.
     """
 
-    def __init__(self, provider: str = "openai", api_key: Optional[str] = None):
-        self._unified_client = UnifiedLLMClient(preferred_provider=provider, api_key=api_key)
+    def __init__(self, provider: str = "openai", api_key: Optional[str] = None, thinking_level: Optional[str] = None, model: Optional[str] = None):
+        self._unified_client = UnifiedLLMClient(preferred_provider=provider, api_key=api_key, thinking_level=thinking_level, model=model)
 
     async def chat(
         self,
         messages: List[Dict],
         response_format: Optional[Dict] = None,
-        max_tokens: int = 8192,
+        max_tokens: int = 65536,
         temperature: Optional[float] = None,
         cache_system: bool = False,
+        **kwargs
     ) -> Any:
         """
         Send chat request to LLM with automatic fallback.
@@ -94,6 +95,7 @@ class LLMClientAdapter:
                 response_format=response_format,
                 temperature=temperature,
                 cache_system=cache_system,
+                **kwargs
             )
         except AllProvidersUnavailableError as e:
             # Re-raise with clear message
@@ -161,8 +163,15 @@ class APSV2Service:
         self.upload_dir = Path(upload_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
-
-        self.provider = provider
+        default_provider = "gemini"
+        try:
+            from core.settings.service import SettingsService
+            saved_gen = SettingsService().load().general
+            if saved_gen.provider and saved_gen.provider != "auto":
+                default_provider = saved_gen.provider
+        except Exception:
+            pass
+        self.provider = provider if provider != "openai" else (os.environ.get("PROVIDER") or default_provider)
 
         # Global concurrency limit — prevents API rate limit saturation
         try:
@@ -258,6 +267,7 @@ class APSV2Service:
         user_id: str = "default_user",  # Multi-tenancy: owner user
         cover_template: Optional[str] = None,  # Pre-built cover template id (see cover_templates)
         cover_image: Optional[str] = None,  # Path to a user-supplied cover image (wins over template)
+        thinking_level: Optional[str] = None,  # Thinking level: 'high', 'medium', 'low', 'off'
     ) -> Dict:
         """Create and start a new publishing job."""
 
@@ -291,6 +301,8 @@ class APSV2Service:
         content_path = self.upload_dir / f"{job_id}_content.txt"
         content_path.write_text(content, encoding='utf-8')
 
+        active_thinking_level = thinking_level or os.environ.get("GEMINI_THINKING_LEVEL", "high")
+
         # Create job record
         job_record = {
             "job_id": job_id,
@@ -306,6 +318,7 @@ class APSV2Service:
             "cover_image": cover_image,  # User-supplied cover image path
             "provider": provider,  # AI provider selection
             "model": model,  # Model name
+            "thinking_level": active_thinking_level,
             "status": JobStatusV2.PENDING,
             "progress": 0.0,
             "current_stage": "",
@@ -323,12 +336,15 @@ class APSV2Service:
             "usage_stats": {
                 "total_input_tokens": 0,
                 "total_output_tokens": 0,
+                "total_thinking_tokens": 0,
                 "total_tokens": 0,
                 "total_elapsed_seconds": 0.0,
                 "total_calls": 0,
                 "estimated_cost_usd": 0.0,
                 "calls_by_provider": {},
+                "models_breakdown": {},
             },
+            "technical_params": {},
             "job_start_time": time.time(),
             # NOTE: api_key intentionally NOT stored in job record (security)
             "eqs": self._last_eqs_report,  # EQS extraction quality (Sprint 9)
@@ -344,11 +360,11 @@ class APSV2Service:
             job_id, content, use_vision=use_vision, api_key=api_key,
             docx_template=docx_template, pdf_template=pdf_template,
             cover_template=cover_template, cover_image=cover_image,
-            provider=provider, model=model
+            provider=provider, model=model, thinking_level=active_thinking_level,
         ))
         self._job_tasks[job_id] = task
 
-        logger.info(f"[{job_id}] Job created: {source_file} ({profile_id}) vision={use_vision} provider={provider} model={model}")
+        logger.info(f"[{job_id}] Job created: {source_file} ({profile_id}) vision={use_vision} provider={provider} model={model} thinking={active_thinking_level}")
 
         return job_record
 
@@ -357,7 +373,20 @@ class APSV2Service:
         async with self._coordinator.acquire_slot(job_id):
             await self._process_job(job_id, content, **kwargs)
 
-    async def _process_job(self, job_id: str, content: str, use_vision: bool = True, api_key: Optional[str] = None, docx_template: str = "auto", pdf_template: str = "auto", provider: Optional[str] = None, model: Optional[str] = None, cover_template: Optional[str] = None, cover_image: Optional[str] = None):
+    async def _process_job(
+        self,
+        job_id: str,
+        content: str,
+        use_vision: bool = True,
+        api_key: Optional[str] = None,
+        docx_template: str = "auto",
+        pdf_template: str = "auto",
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
+        cover_template: Optional[str] = None,
+        cover_image: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+    ):
         """Process job in background."""
         job = self._jobs.get(job_id)
         if not job:
@@ -371,6 +400,10 @@ class APSV2Service:
                 use_provider = 'anthropic'
             elif 'gpt' in model.lower():
                 use_provider = 'openai'
+            elif 'gemini' in model.lower():
+                use_provider = 'gemini'
+            elif 'deepseek' in model.lower():
+                use_provider = 'deepseek'
 
         # QAPR: data-driven provider routing when no explicit provider given
         routing_decision = None
@@ -392,12 +425,13 @@ class APSV2Service:
                 logger.warning(f"[{job_id}] QAPR routing failed, using default: {exc}")
                 self._last_routing_decision = None
 
-        # If user provided API key or specific provider, create a temporary client/publisher for this job
+        # If user provided API key, specific provider, thinking level or model, create a temporary client/publisher for this job
         publisher = self._publisher
         llm_client = self._llm_client
-        if api_key or provider:
-            logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}")
-            llm_client = LLMClientAdapter(use_provider, api_key=api_key)
+        effective_thinking = thinking_level or job.get("thinking_level") or os.environ.get("GEMINI_THINKING_LEVEL", "high")
+        if api_key or provider or effective_thinking or model:
+            logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}, thinking_level={effective_thinking}")
+            llm_client = LLMClientAdapter(use_provider, api_key=api_key, thinking_level=effective_thinking, model=model)
             publisher = UniversalPublisher(
                 llm_client=llm_client,
                 output_dir=self.output_dir,
@@ -480,6 +514,9 @@ class APSV2Service:
             if result.dna:
                 job["dna"] = result.dna
 
+            if getattr(result, "profile_id", None):
+                job["profile_id"] = result.profile_id
+
             if result.chunks:
                 job["chunks"] = result.chunks
 
@@ -487,12 +524,6 @@ class APSV2Service:
             if result.output_path:
                 job["output_paths"][first_format] = str(result.output_path)
 
-            # Generate additional output formats if requested.
-            #
-            # These go through the SAME professional AST pipeline as the primary
-            # format (pure-Python: reportlab/python-docx/ebooklib — no pandoc or
-            # LaTeX toolchain), with the same cover arguments. The old path fed
-            # them to the legacy pandoc converter: a lone "$" in prose (money!)
             # tripped its formula sniffer onto the xelatex road, which fails on
             # machines without LaTeX — and the failure was logged then swallowed,
             # so a "docx+pdf" job completed quietly with the PDF missing.
@@ -610,13 +641,101 @@ class APSV2Service:
             except Exception as exc:
                 logger.warning(f"[{job_id}] Layout DNA analysis failed: {exc}")
 
+            # Build full technical parameters and configuration manifest
+            job_elapsed_seconds = round(time.time() - job.get("job_start_time", time.time()), 2)
+            usage = job.get("usage_stats", {})
+            chosen_model = model or getattr(llm_client, "model", None) or os.environ.get("GEMINI_TEXT_MODEL", "gemini-3.8-flash")
+            eqs_score = 0.0
+            if self._last_eqs_report:
+                eqs_score = self._last_eqs_report.get("eqs_score", 0.0)
+
+            technical_params = {
+                "provider": use_provider,
+                "model": chosen_model,
+                "thinking_level": effective_thinking,
+                "source_file": job.get("source_file", ""),
+                "source_language": job.get("source_language", "en"),
+                "target_language": job.get("target_language", "vi"),
+                "profile_id": job.get("profile_id", "essay"),
+                "output_formats": job.get("output_formats", []),
+                "docx_template": docx_template,
+                "pdf_template": pdf_template,
+                "cover_template": cover_template or "",
+                "use_vision": use_vision,
+                "chunks_count": len(job.get("chunks", [])),
+                "elapsed_time_seconds": job_elapsed_seconds,
+                "quality_score": eqs_score,
+                "total_tokens": usage.get("total_tokens", 0),
+                "input_tokens": usage.get("total_input_tokens", 0),
+                "output_tokens": usage.get("total_output_tokens", 0),
+                "thinking_tokens": usage.get("total_thinking_tokens", 0),
+                "total_calls": usage.get("total_calls", 0),
+                "estimated_cost_usd": usage.get("estimated_cost_usd", 0.0),
+                "models_breakdown": usage.get("models_breakdown", {}),
+                "completed_at": datetime.now().isoformat(),
+            }
+            job["technical_params"] = technical_params
+            job["provider"] = use_provider
+            job["model"] = chosen_model
+
+            # Save manifest file on disk
+            try:
+                manifest_path = self.output_dir / f"{job_id}_manifest.json"
+                manifest_data = {
+                    "job_id": job_id,
+                    "status": job["status"],
+                    "source_file": job.get("source_file", ""),
+                    "created_at": str(job.get("created_at")),
+                    "completed_at": datetime.now().isoformat(),
+                    "output_paths": job.get("output_paths", {}),
+                    "output_errors": job.get("output_errors", {}),
+                    "configuration": {
+                        "provider": use_provider,
+                        "model": chosen_model,
+                        "thinking_level": effective_thinking,
+                        "source_language": job.get("source_language", "en"),
+                        "target_language": job.get("target_language", "vi"),
+                        "profile_id": job.get("profile_id", "essay"),
+                        "output_formats": job.get("output_formats", []),
+                        "docx_template": docx_template,
+                        "pdf_template": pdf_template,
+                        "cover_template": cover_template or "",
+                        "use_vision": use_vision,
+                    },
+                    "technical_specs": technical_params,
+                    "cost_breakdown": {
+                        "total_cost_usd": usage.get("estimated_cost_usd", 0.0),
+                        "total_cost_vnd": int(round(usage.get("estimated_cost_usd", 0.0) * 25100)),
+                        "total_tokens": usage.get("total_tokens", 0),
+                        "input_tokens": usage.get("total_input_tokens", 0),
+                        "output_tokens": usage.get("total_output_tokens", 0),
+                        "thinking_tokens": usage.get("total_thinking_tokens", 0),
+                        "total_calls": usage.get("total_calls", 0),
+                        "calls_by_provider": usage.get("calls_by_provider", {}),
+                        "models_breakdown": usage.get("models_breakdown", {}),
+                    }
+                }
+                manifest_path.write_text(json.dumps(manifest_data, indent=2, ensure_ascii=False), encoding="utf-8")
+                job["output_paths"]["manifest"] = str(manifest_path)
+                logger.info(f"[{job_id}] Saved translation manifest to {manifest_path}")
+            except Exception as e:
+                logger.warning(f"[{job_id}] Failed to write manifest file: {e}")
+
             if result.error:
                 job["error"] = result.error
                 job["status"] = JobStatusV2.FAILED
                 await run_blocking(self._repo.mark_failed, job_id, result.error)
             else:
                 # Save completion to database
-                await run_blocking(self._repo.mark_complete, job_id, job["output_paths"], job.get("output_errors") or {})
+                await run_blocking(
+                    self._repo.mark_complete,
+                    job_id,
+                    job["output_paths"],
+                    job.get("output_errors") or {},
+                    job.get("usage_stats"),
+                    technical_params,
+                )
+                await run_blocking(self._repo.save, job)
 
             # QAPR: record call outcome for future routing decisions
             try:
@@ -628,6 +747,12 @@ class APSV2Service:
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
 
+                calls = max(1, usage.get("total_calls", 1) or 1)
+                billed_output = max(
+                    usage.get("total_output_tokens", 0),
+                    usage.get("total_tokens", 0) - usage.get("total_input_tokens", 0)
+                )
+
                 self._provider_stats.record(CallRecord(
                     provider=use_provider,
                     language_pair=lang_pair,
@@ -637,7 +762,8 @@ class APSV2Service:
                     quality_score=eqs_score,
                     cost_usd=usage.get("estimated_cost_usd", 0.0),
                     input_tokens=usage.get("total_input_tokens", 0),
-                    output_tokens=usage.get("total_output_tokens", 0),
+                    output_tokens=billed_output,
+                    calls_count=calls,
                 ))
 
                 # Save routing metadata to job
@@ -689,6 +815,12 @@ class APSV2Service:
         # Not running locally -> trust the store over any stale local cache.
         job = self._repo.get(job_id)
         if job:
+            cached = self._jobs.get(job_id)
+            if cached:
+                if not job.get("usage_stats") and cached.get("usage_stats"):
+                    job["usage_stats"] = cached["usage_stats"]
+                if not job.get("technical_params") and cached.get("technical_params"):
+                    job["technical_params"] = cached["technical_params"]
             self._jobs[job_id] = job
             return job
 
@@ -719,19 +851,14 @@ class APSV2Service:
             # Read content
             content = Path(content_path).read_text(encoding='utf-8')
 
-            # Restart job
-            self._jobs[job_id] = job
-            task = asyncio.create_task(
-                self._process_job(
-                    job_id, content,
-                    use_vision=job.get("use_vision", True),
-                    docx_template=job.get("docx_template", "auto"),
-                    pdf_template=job.get("pdf_template", "auto")
-                )
-            )
+            # Resume processing (Vision mode preserved from job record)
+            use_vision = job.get("use_vision", True)
+            task = asyncio.create_task(self._process_job_with_limit(
+                job_id, content, use_vision=use_vision
+            ))
             self._job_tasks[job_id] = task
             resumed += 1
-            logger.info(f"[{job_id}] Resumed pending job from {job['progress']:.1f}%")
+            logger.info(f"[{job_id}] Resumed job: {job['source_file']} (vision={use_vision})")
 
         if resumed > 0:
             logger.info(f"Resumed {resumed} pending jobs")
@@ -739,13 +866,35 @@ class APSV2Service:
         return resumed
 
     def get_job_response(self, job: Dict) -> JobResponseV2:
-        """Convert internal job to API response."""
-
-        # Convert DNA if available
+        """Convert job dict to API response model."""
         dna_response = None
         if job.get("dna"):
             dna = job["dna"]
-            if isinstance(dna, DocumentDNA):
+            if isinstance(dna, dict):
+                dna_response = DocumentDNAResponse(
+                    document_id=dna.get("document_id", ""),
+                    title=dna.get("title", ""),
+                    author=dna.get("author", ""),
+                    language=dna.get("language", ""),
+                    genre=dna.get("genre", ""),
+                    sub_genre=dna.get("sub_genre", ""),
+                    tone=dna.get("tone", ""),
+                    voice=dna.get("voice", ""),
+                    reading_level=dna.get("reading_level", ""),
+                    has_chapters=dna.get("has_chapters", False),
+                    has_sections=dna.get("has_sections", False),
+                    has_footnotes=dna.get("has_footnotes", False),
+                    has_citations=dna.get("has_citations", False),
+                    has_formulas=dna.get("has_formulas", False),
+                    has_code=dna.get("has_code", False),
+                    has_tables=dna.get("has_tables", False),
+                    characters=dna.get("characters", []),
+                    locations=dna.get("locations", []),
+                    key_terms=dna.get("key_terms", []),
+                    proper_nouns=dna.get("proper_nouns", []),
+                    word_count=dna.get("word_count", 0),
+                )
+            elif hasattr(dna, "document_id"):
                 dna_response = DocumentDNAResponse(
                     document_id=dna.document_id,
                     title=dna.title,
@@ -782,14 +931,21 @@ class APSV2Service:
         usage_stats_response = None
         if job.get("usage_stats"):
             stats = job["usage_stats"]
+            raw_cost_usd = stats.get("total_cost_usd") if stats.get("total_cost_usd") is not None else stats.get("estimated_cost_usd", 0.0)
+            cost_usd = float(raw_cost_usd or 0.0)
+            cost_vnd = stats.get("total_cost_vnd") if stats.get("total_cost_vnd") is not None else int(round(cost_usd * 25100))
             usage_stats_response = UsageStatsResponse(
                 total_input_tokens=stats.get("total_input_tokens", 0),
                 total_output_tokens=stats.get("total_output_tokens", 0),
+                total_thinking_tokens=stats.get("total_thinking_tokens", 0),
                 total_tokens=stats.get("total_tokens", 0),
                 total_elapsed_seconds=stats.get("total_elapsed_seconds", 0.0),
                 total_calls=stats.get("total_calls", 0),
-                estimated_cost_usd=stats.get("estimated_cost_usd", 0.0),
+                estimated_cost_usd=cost_usd,
+                total_cost_usd=cost_usd,
+                total_cost_vnd=cost_vnd,
                 calls_by_provider=stats.get("calls_by_provider", {}),
+                models_breakdown=stats.get("models_breakdown", {}),
             )
 
         # Calculate elapsed time
@@ -807,6 +963,9 @@ class APSV2Service:
             target_language=job["target_language"],
             profile_id=job["profile_id"],
             output_formats=job["output_formats"],
+            provider=job.get("provider", ""),
+            model=job.get("model", ""),
+            thinking_level=job.get("thinking_level", ""),
             dna=dna_response,
             chunks_count=len(job.get("chunks", [])),
             output_paths=job.get("output_paths", {}),
@@ -815,6 +974,7 @@ class APSV2Service:
             quality_score=quality_score,
             quality_level=quality_level,
             usage_stats=usage_stats_response,
+            technical_params=job.get("technical_params"),
             elapsed_time_seconds=round(elapsed, 1),
             created_at=job["created_at"],
             completed_at=job.get("completed_at"),
@@ -885,6 +1045,7 @@ class APSV2Service:
 
     async def save_upload(self, filename: str, content: bytes) -> Path:
         """Save uploaded file."""
+        self.upload_dir.mkdir(parents=True, exist_ok=True)
         safe_name = Path(filename).name  # Sanitize
         file_path = self.upload_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
         file_path.write_bytes(content)
@@ -926,6 +1087,28 @@ class APSV2Service:
                 return '\n\n'.join(paragraphs)
             except ImportError:
                 raise RuntimeError("python-docx required for .docx files")
+
+        elif suffix == '.epub':
+            try:
+                import zipfile
+                import re
+                text_parts = []
+                with zipfile.ZipFile(file_path) as zf:
+                    names = [n for n in zf.namelist() if n.endswith(('.html', '.xhtml', '.htm'))]
+                    # Exclude cover or toc fragments if they have no text
+                    for name in names:
+                        raw = zf.read(name).decode('utf-8', errors='ignore')
+                        raw = re.sub(r'<h[1-6][^>]*>(.*?)</h[1-6]>', r'\n\n## \1\n\n', raw, flags=re.IGNORECASE | re.DOTALL)
+                        raw = re.sub(r'</p>', r'\n\n', raw, flags=re.IGNORECASE)
+                        raw = re.sub(r'<br\s*/?>', r'\n', raw, flags=re.IGNORECASE)
+                        clean = re.sub(r'<[^>]+>', ' ', raw)
+                        clean = re.sub(r'[ \t]+', ' ', clean).strip()
+                        if clean:
+                            text_parts.append(clean)
+                return '\n\n'.join(text_parts)
+            except Exception as e:
+                logger.error(f"Failed to extract EPUB text: {e}")
+                return file_path.read_text(encoding='utf-8', errors='ignore')
 
         elif suffix == '.pdf':
             return await self._smart_extract_pdf(file_path, use_vision, source_lang)

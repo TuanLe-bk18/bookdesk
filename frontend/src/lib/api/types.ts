@@ -29,6 +29,11 @@ export interface TranslationJob {
   _qualityScore?: number;
   _qualityLevel?: string;
   _currentStage?: string;
+  provider?: string;
+  model?: string;
+  thinking_level?: string;
+  usage_stats?: UsageStatsResponse;
+  technical_params?: Record<string, unknown>;
 }
 
 export interface EQSReport {
@@ -69,6 +74,8 @@ export interface TranslateRequest {
   target_language: string;
   output_formats?: string[];
   provider?: string;
+  model?: string;
+  thinking_level?: string;
   engine_id?: string;
   profile_id?: string;
   glossary_ids?: string[];
@@ -172,6 +179,91 @@ export interface CostEstimate {
   estimated_cost_usd: number;
   provider: string;
   tokens_estimate: number;
+}
+
+export interface FileCostEstimate {
+  filename: string;
+  file_size_bytes: number;
+  pages: number;
+  words: number;
+  chunks: number;
+  estimated_calls: number;
+  input_tokens: number;
+  thinking_tokens: number;
+  output_tokens: number;
+  billed_output_tokens: number;
+  total_tokens: number;
+  model: string;
+  provider: string;
+  thinking_level: string;
+  input_rate_per_1m: number;
+  output_rate_per_1m: number;
+  cost_usd: number;
+  cost_vnd: number;
+  estimated_duration_seconds: number;
+  estimated_duration_minutes: number;
+}
+
+export interface ModelBreakdown {
+  model: string;
+  thinking_level: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  elapsed_seconds: number;
+}
+
+export interface UsageStatsResponse {
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_thinking_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  total_cost_vnd?: number;
+  estimated_cost_usd?: number;
+  total_elapsed_seconds: number;
+  total_calls: number;
+  models_breakdown?: Record<string, ModelBreakdown>;
+}
+
+export interface FileCostRecord {
+  job_id: string;
+  filename: string;
+  status: string;
+  source_language: string;
+  target_language: string;
+  provider: string;
+  model: string;
+  thinking_level: string;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_vnd: number;
+  duration_seconds: number;
+  calls: number;
+  created_at: string;
+  completed_at?: string;
+  models_breakdown?: Record<string, ModelBreakdown>;
+  technical_params?: Record<string, unknown>;
+}
+
+export interface ModelCostRecord {
+  key: string;
+  model: string;
+  thinking_level: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  cost_vnd: number;
+  avg_latency_seconds: number;
 }
 
 // ─── Publishing Profiles ───
@@ -676,6 +768,7 @@ export interface GeneralSettings {
   quality_mode: string;
   provider: string;
   model: string;
+  thinking_level?: string;
   theme: string;
   locale: string;
 }

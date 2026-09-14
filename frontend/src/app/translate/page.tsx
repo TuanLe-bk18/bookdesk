@@ -2,17 +2,18 @@
 
 import { useState, useCallback, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Upload, FileText, Sparkles, ArrowRight, Loader2, Check, Home, Cloud, BookOpen } from "lucide-react";
+import { Upload, FileText, Sparkles, ArrowRight, Loader2, Check, Home, Cloud, BookOpen, DollarSign, Clock, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { useCreateJob, useProfiles, useGlossaries, useTranslationEngines, useSettingsSection } from "@/lib/api/hooks";
-import { detectLanguage } from "@/lib/api/client";
+import { detectLanguage, dashboard } from "@/lib/api/client";
 import { CoverPicker, type CoverSelection } from "@/components/translate/cover-picker";
 import {
   SUPPORTED_LANGUAGES,
   OUTPUT_FORMATS,
   type TranslateRequest,
   type GeneralSettings,
+  type FileCostEstimate,
 } from "@/lib/api/types";
 import { Cpu } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,8 @@ export default function TranslatePage() {
   const [engineId, setEngineId] = useState("auto");
   const [cover, setCover] = useState<CoverSelection>({});
   const [detecting, setDetecting] = useState(false);
+  const [costEstimate, setCostEstimate] = useState<FileCostEstimate | null>(null);
+  const [estimatingCost, setEstimatingCost] = useState(false);
 
   const { data: generalSettings } = useSettingsSection<GeneralSettings>("general");
   const { data: profilesData } = useProfiles();
@@ -85,19 +88,35 @@ export default function TranslatePage() {
   const handleFileSelected = useCallback(async (selectedFile: File) => {
     setFile(selectedFile);
     setDetecting(true);
-    try {
-      const result = await detectLanguage(selectedFile);
-      if (result.language && result.confidence > 0.5) {
-        setSourceLang(result.language);
-        // Auto-set target language different from source
-        if (result.language === "vi") setTargetLang("en");
-        else setTargetLang("vi");
-      }
-    } catch {
-      // Detection failed, keep defaults
-    } finally {
-      setDetecting(false);
-    }
+    setEstimatingCost(true);
+
+    // 1. Language detection
+    detectLanguage(selectedFile)
+      .then((result) => {
+        if (result.language && result.confidence > 0.5) {
+          setSourceLang(result.language);
+          if (result.language === "vi") setTargetLang("en");
+          else setTargetLang("vi");
+        }
+      })
+      .catch(() => {})
+      .finally(() => setDetecting(false));
+
+    // 2. Pre-translation cost & time estimation
+    dashboard
+      .estimateFile(selectedFile, {
+        thinking_level: "high",
+        model: "gemini-3.8-flash",
+      })
+      .then((est) => {
+        setCostEstimate(est);
+      })
+      .catch((err) => {
+        console.warn("Failed to estimate document cost:", err);
+      })
+      .finally(() => {
+        setEstimatingCost(false);
+      });
   }, []);
 
   const handleDrop = useCallback(
@@ -137,8 +156,11 @@ export default function TranslatePage() {
       source_language: sourceLang,
       target_language: targetLang,
       output_formats: selectedFormats,
+      provider: generalSettings?.provider || "gemini",
+      model: generalSettings?.model || "gemini-3.8-flash",
+      thinking_level: generalSettings?.thinking_level || "high",
       engine_id: engineId !== "auto" ? engineId : undefined,
-      profile_id: profileId || undefined,
+      profile_id: profileId || "auto",
       glossary_ids:
         selectedGlossaries.length > 0 ? selectedGlossaries : undefined,
       cover_template: cover.coverTemplate,
@@ -240,6 +262,131 @@ export default function TranslatePage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* Cost & Time Estimation Card */}
+      {file && (
+        <Card
+          style={{
+            border: "1px solid rgba(16, 185, 129, 0.35)",
+            background: "rgba(16, 185, 129, 0.03)",
+          }}
+        >
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[15px] font-semibold flex items-center gap-2.5">
+                <span
+                  className="inline-flex items-center justify-center w-[26px] h-[26px] shrink-0"
+                  style={{ background: "rgba(16, 185, 129, 0.15)", borderRadius: "var(--radius-md)" }}
+                >
+                  <DollarSign className="w-3.5 h-3.5" style={{ color: "var(--color-notion-green)" }} strokeWidth={2} />
+                </span>
+                {t.translate.costEstimateTitle}
+              </h3>
+              <span
+                className="text-xs px-2.5 py-1 rounded-full font-medium flex items-center gap-1.5"
+                style={{
+                  background: "rgba(35, 131, 226, 0.1)",
+                  color: "var(--color-notion-blue)",
+                  border: "1px solid rgba(35, 131, 226, 0.25)",
+                }}
+              >
+                Vertex AI &bull; {costEstimate?.model || "gemini-3.8-flash"}
+              </span>
+            </div>
+            <p className="text-xs mt-0.5" style={{ color: "var(--fg-tertiary)" }}>
+              {t.translate.costEstimateDesc} &bull; Chế độ: <strong>Thinking High (Suy luận sâu)</strong>
+            </p>
+          </CardHeader>
+          <CardContent>
+            {estimatingCost ? (
+              <div className="py-6 flex flex-col items-center justify-center gap-2" style={{ color: "var(--fg-tertiary)" }}>
+                <Loader2 className="w-5 h-5 animate-spin" style={{ color: "var(--color-notion-blue)" }} />
+                <p className="text-xs">{t.translate.analyzingFile}</p>
+              </div>
+            ) : costEstimate ? (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div
+                    className="p-2.5 rounded-lg"
+                    style={{ background: "var(--bg-secondary)", border: "1px solid var(--border-default)" }}
+                  >
+                    <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--fg-tertiary)" }}>
+                      {t.translate.pagesAndWords}
+                    </p>
+                    <p className="text-base font-bold mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                      {costEstimate.pages} <span className="text-xs font-normal" style={{ color: "var(--fg-tertiary)" }}>trang</span>
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                      ~{costEstimate.words.toLocaleString()} từ
+                    </p>
+                  </div>
+
+                  <div
+                    className="p-2.5 rounded-lg"
+                    style={{ background: "var(--bg-secondary)", border: "1px solid var(--border-default)" }}
+                  >
+                    <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--fg-tertiary)" }}>
+                      {t.translate.processingLoad}
+                    </p>
+                    <p className="text-base font-bold mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                      {costEstimate.chunks} <span className="text-xs font-normal" style={{ color: "var(--fg-tertiary)" }}>đoạn</span>
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                      ~{costEstimate.estimated_calls || Math.round(costEstimate.chunks * 1.2)} lượt gọi API
+                    </p>
+                  </div>
+
+                  <div
+                    className="p-2.5 rounded-lg"
+                    style={{ background: "var(--bg-secondary)", border: "1px solid var(--border-default)" }}
+                  >
+                    <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--fg-tertiary)" }}>
+                      {t.translate.estimatedDuration}
+                    </p>
+                    <p className="text-base font-bold mt-0.5" style={{ color: "var(--fg-primary)" }}>
+                      ~{costEstimate.estimated_duration_minutes} <span className="text-xs font-normal" style={{ color: "var(--fg-tertiary)" }}>phút</span>
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                      5 luồng xử lý song song
+                    </p>
+                  </div>
+
+                  <div
+                    className="p-2.5 rounded-lg"
+                    style={{
+                      background: "rgba(16, 185, 129, 0.08)",
+                      border: "1px solid rgba(16, 185, 129, 0.25)",
+                    }}
+                  >
+                    <p className="text-[11px] font-medium uppercase tracking-wider" style={{ color: "var(--color-notion-green)" }}>
+                      {t.translate.estimatedCost}
+                    </p>
+                    <p className="text-base font-bold mt-0.5" style={{ color: "var(--color-notion-green)" }}>
+                      ${costEstimate.cost_usd.toFixed(2)}{" "}
+                      <span className="text-xs font-normal opacity-85">(~{costEstimate.cost_vnd.toLocaleString()} ₫)</span>
+                    </p>
+                    <p className="text-[11px]" style={{ color: "var(--fg-tertiary)" }}>
+                      ~{Math.round(costEstimate.total_tokens / 1000).toLocaleString()}k total tokens
+                    </p>
+                  </div>
+                </div>
+
+                <div
+                  className="text-[11px] flex flex-wrap items-center justify-between pt-1.5 gap-2"
+                  style={{ borderTop: "1px solid var(--border-default)", color: "var(--fg-tertiary)" }}
+                >
+                  <span>
+                    🧠 Reasoning tokens: <strong>~{Math.round(costEstimate.thinking_tokens / 1000).toLocaleString()}k</strong> &bull; Output: <strong>~{Math.round(costEstimate.output_tokens / 1000).toLocaleString()}k</strong> &bull; Input: <strong>~{Math.round(costEstimate.input_tokens / 1000).toLocaleString()}k</strong>
+                  </span>
+                  <span style={{ color: "var(--fg-secondary)" }}>
+                    Đơn giá Vertex AI: $0.75/1M in &bull; $3.75/1M out & reasoning
+                  </span>
+                </div>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Translation Settings */}
       <Card>
@@ -350,6 +497,34 @@ export default function TranslatePage() {
                   </option>
                 ))}
               </select>
+              {engineId === "auto" && (
+                <p className="text-xs mt-1.5" style={{ color: "var(--fg-secondary)" }}>
+                  Mô hình AI:{" "}
+                  <span className="font-medium" style={{ color: "var(--fg-primary)" }}>
+                    {generalSettings?.provider === "gemini"
+                      ? "Google Gemini"
+                      : generalSettings?.provider === "openai"
+                      ? "OpenAI"
+                      : generalSettings?.provider === "anthropic"
+                      ? "Anthropic"
+                      : generalSettings?.provider === "deepseek"
+                      ? "DeepSeek"
+                      : (generalSettings?.provider || "Google Gemini")}
+                    {" \u00B7 "}
+                    {generalSettings?.model || "gemini-3.8-flash"}
+                    {" \u00B7 "}
+                    Suy luận: {
+                      generalSettings?.thinking_level === "off"
+                        ? "Tắt"
+                        : generalSettings?.thinking_level === "low"
+                        ? "Thấp"
+                        : generalSettings?.thinking_level === "medium"
+                        ? "Trung bình"
+                        : "Cao"
+                    }
+                  </span>
+                </p>
+              )}
               {engineId !== "auto" && (() => {
                 const sel = enginesData.find((e) => e.id === engineId);
                 if (!sel) return null;
@@ -458,6 +633,7 @@ export default function TranslatePage() {
         >
           <Upload className="w-4 h-4 mr-2" strokeWidth={1.5} />
           {t.translate.startTranslation}
+          {costEstimate ? ` (Dự tính ~$${costEstimate.cost_usd.toFixed(2)})` : ""}
         </Button>
       </div>
 

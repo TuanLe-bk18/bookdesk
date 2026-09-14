@@ -49,7 +49,7 @@ async def publish_file(
     file: UploadFile = File(..., description="Document to publish"),
     source_language: str = Form(default="en"),
     target_language: str = Form(default="vi"),
-    profile_id: str = Form(default="novel"),
+    profile_id: str = Form(default="auto", description="Publishing profile ID or 'auto' to detect from DNA"),
     output_formats: str = Form(default="docx"),  # Comma-separated
     use_vision: bool = Form(default=True, description="Use Claude Vision for PDF reading (recommended)"),
     api_key: str = Form(default="", description="User API key (optional, overrides server config)"),
@@ -59,6 +59,7 @@ async def publish_file(
     cover_image: str = Form(default="", description="Server path to an uploaded cover image (from /api/cover-upload); wins over cover_template"),
     provider: str = Form(default="auto", description="AI provider: 'auto', 'openai', 'anthropic'"),
     model: str = Form(default="", description="Model name (e.g., 'gpt-4o', 'claude-sonnet-4-20250514')"),
+    thinking_level: str = Form(default="high", description="Thinking/reasoning level: 'off', 'low', 'medium', 'high'"),
     user_id: str = Depends(get_current_user_id),
 ):
     """
@@ -156,6 +157,23 @@ async def publish_file(
         if not formats:
             formats = ["docx"]
 
+        # Resolve provider/model/thinking from Settings if not explicitly specified
+        eff_provider = provider if provider and provider != "auto" else None
+        eff_model = model if model else None
+        eff_thinking = thinking_level if thinking_level else None
+
+        try:
+            from core.settings.service import SettingsService
+            saved_gen = SettingsService().load().general
+            if not eff_provider and saved_gen.provider and saved_gen.provider != "auto":
+                eff_provider = saved_gen.provider
+            if not eff_model and saved_gen.model:
+                eff_model = saved_gen.model
+            if not eff_thinking and saved_gen.thinking_level:
+                eff_thinking = saved_gen.thinking_level
+        except Exception as e:
+            logger.warning(f"Could not load fallback settings for job: {e}")
+
         # Create job with Vision mode and provider selection
         job = await service.create_job(
             source_file=file.filename,
@@ -170,8 +188,9 @@ async def publish_file(
             pdf_template=pdf_template,
             cover_template=cover_template or None,
             cover_image=cover_image or None,
-            provider=provider if provider != "auto" else None,
-            model=model if model else None,
+            provider=eff_provider,
+            model=eff_model,
+            thinking_level=eff_thinking or "high",
             user_id=user_id,
         )
 
@@ -233,6 +252,9 @@ async def publish_text(request: PublishTextRequest, user_id: str = Depends(get_c
             pdf_template=request.pdf_template,
             cover_template=request.cover_template,
             cover_image=request.cover_image,
+            provider=request.provider,
+            model=request.model,
+            thinking_level=request.thinking_level,
             user_id=user_id,
         )
 
@@ -648,6 +670,8 @@ async def download_output(job_id: str, format_type: str, user_id: str = Depends(
         "html": "text/html",
         "md": "text/markdown",
         "latex": "application/x-latex",
+        "manifest": "application/json",
+        "json": "application/json",
     }
 
     media_type = media_types.get(format_type, "application/octet-stream")

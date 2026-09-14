@@ -42,8 +42,14 @@ class Settings(BaseSettings):
     openai_text_model: str = "gpt-4o-mini"
     openai_vision_model: str = "gpt-4o"
     deepseek_text_model: str = "deepseek-chat"
-    gemini_text_model: str = "gemini-2.0-flash"
-    gemini_vision_model: str = "gemini-2.0-flash"
+    gemini_text_model: str = "gemini-3.8-flash"
+    gemini_vision_model: str = "gemini-3.8-flash"
+    gemini_thinking_level: str = "high"
+
+    # Vertex AI configuration
+    use_vertex_ai: bool = False
+    vertex_project_id: str = "vipassana-1-497714"
+    vertex_location: str = "global"
 
     # ---- Translation determinism & caching (live core_v2 path) ----
     # Low temperature => faithful, low-variance translation. The live

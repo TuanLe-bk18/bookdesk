@@ -77,3 +77,8 @@ ui/node_modules/
 
 # Runtime-generated per-deployment secret — never commit
 data/.encryption_key
+
+# Root test document files
+/*.docx
+/*.epub
+

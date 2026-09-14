@@ -100,21 +100,68 @@ export function GeneralPanel() {
             ]}
           />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <FieldSelect
               label={t.settings.providerLabel}
               value={form.provider}
-              onChange={(v) => set("provider", v)}
+              onChange={(v) => {
+                set("provider", v);
+                const modelMap: Record<string, string> = {
+                  gemini: "gemini-3.8-flash",
+                  auto: "gemini-3.8-flash",
+                  openai: "gpt-4o-mini",
+                  anthropic: "claude-3-7-sonnet",
+                  deepseek: "deepseek-chat",
+                };
+                set("model", modelMap[v] || "gemini-3.8-flash");
+              }}
               options={[
+                { value: "gemini", label: "Google Gemini" },
                 { value: "openai", label: "OpenAI" },
                 { value: "anthropic", label: "Anthropic" },
+                { value: "deepseek", label: "DeepSeek" },
+                { value: "auto", label: "Tự động" },
               ]}
             />
-            <FieldInput
+            <FieldSelect
               label={t.settings.modelLabel}
               value={form.model}
-              onChange={(v) => set("model", String(v))}
-              placeholder="gpt-4o-mini"
+              onChange={(v) => set("model", v)}
+              options={
+                form.provider === "openai"
+                  ? [
+                      { value: "gpt-4o-mini", label: "GPT-4o Mini" },
+                      { value: "gpt-4o", label: "GPT-4o" },
+                      { value: "o3-mini", label: "o3-mini" },
+                    ]
+                  : form.provider === "anthropic"
+                  ? [
+                      { value: "claude-3-7-sonnet", label: "Claude 3.7 Sonnet" },
+                      { value: "claude-3-5-sonnet", label: "Claude 3.5 Sonnet" },
+                      { value: "claude-3-5-haiku", label: "Claude 3.5 Haiku" },
+                    ]
+                  : form.provider === "deepseek"
+                  ? [
+                      { value: "deepseek-chat", label: "DeepSeek V3" },
+                      { value: "deepseek-reasoner", label: "DeepSeek R1" },
+                    ]
+                  : [
+                      { value: "gemini-3.8-flash", label: "3.8 Flash" },
+                      { value: "gemini-3.7-flash", label: "3.7 Flash" },
+                      { value: "gemini-3.6-flash", label: "3.6 Flash" },
+                    ]
+              }
+            />
+            <FieldSelect
+              label={t.settings.thinkingLevelLabel}
+              value={form.thinking_level || "high"}
+              onChange={(v) => set("thinking_level", v)}
+              options={[
+                { value: "high", label: t.settings.thinkingHigh },
+                { value: "medium", label: t.settings.thinkingMedium },
+                { value: "low", label: t.settings.thinkingLow },
+                { value: "off", label: t.settings.thinkingOff },
+              ]}
             />
           </div>
 

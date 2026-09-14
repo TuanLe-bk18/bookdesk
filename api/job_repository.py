@@ -108,6 +108,20 @@ class JobRepository:
             except Exception:
                 pass
 
+            # Migration: provider, model, thinking_level
+            for col in ("provider", "model", "thinking_level"):
+                try:
+                    conn.execute(f"ALTER TABLE aps_jobs ADD COLUMN {col} TEXT DEFAULT ''")
+                except Exception:
+                    pass
+
+            # Migration: usage_stats_json and technical_params_json
+            for col in ("usage_stats_json", "technical_params_json"):
+                try:
+                    conn.execute(f"ALTER TABLE aps_jobs ADD COLUMN {col} TEXT DEFAULT '{{}}'")
+                except Exception:
+                    pass
+
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_aps_jobs_user_id
                 ON aps_jobs(user_id)
@@ -144,7 +158,10 @@ class JobRepository:
             # Serialize complex fields
             output_formats = json.dumps(job.get("output_formats", []))
             output_paths = json.dumps(job.get("output_paths", {}))
+            output_errors = json.dumps(job.get("output_errors", {}))
             dna_json = json.dumps(job.get("dna")) if job.get("dna") else None
+            usage_stats_json = json.dumps(job.get("usage_stats")) if job.get("usage_stats") else "{}"
+            technical_params_json = json.dumps(job.get("technical_params")) if job.get("technical_params") else "{}"
 
             # Convert datetime to string
             created_at = job.get("created_at")
@@ -162,10 +179,12 @@ class JobRepository:
                     job_id, source_file, source_language, target_language,
                     profile_id, output_formats, use_vision,
                     status, progress, current_stage, error,
-                    dna_json, output_paths_json, content_path,
+                    dna_json, output_paths_json, output_errors_json, content_path,
                     cover_template, cover_image,
+                    provider, model, thinking_level,
+                    usage_stats_json, technical_params_json,
                     created_at, updated_at, completed_at, user_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id) DO UPDATE SET
                     status = excluded.status,
                     progress = excluded.progress,
@@ -173,6 +192,15 @@ class JobRepository:
                     error = excluded.error,
                     dna_json = excluded.dna_json,
                     output_paths_json = excluded.output_paths_json,
+                    output_errors_json = excluded.output_errors_json,
+                    profile_id = CASE WHEN excluded.profile_id NOT IN ('auto', '', 'general') THEN excluded.profile_id ELSE aps_jobs.profile_id END,
+                    cover_template = CASE WHEN excluded.cover_template != '' THEN excluded.cover_template ELSE aps_jobs.cover_template END,
+                    cover_image = CASE WHEN excluded.cover_image != '' THEN excluded.cover_image ELSE aps_jobs.cover_image END,
+                    provider = CASE WHEN excluded.provider != '' THEN excluded.provider ELSE aps_jobs.provider END,
+                    model = CASE WHEN excluded.model != '' THEN excluded.model ELSE aps_jobs.model END,
+                    thinking_level = CASE WHEN excluded.thinking_level != '' THEN excluded.thinking_level ELSE aps_jobs.thinking_level END,
+                    usage_stats_json = CASE WHEN excluded.usage_stats_json != '{}' THEN excluded.usage_stats_json ELSE aps_jobs.usage_stats_json END,
+                    technical_params_json = CASE WHEN excluded.technical_params_json != '{}' THEN excluded.technical_params_json ELSE aps_jobs.technical_params_json END,
                     updated_at = excluded.updated_at,
                     completed_at = excluded.completed_at
             """, (
@@ -189,9 +217,15 @@ class JobRepository:
                 job.get("error"),
                 dna_json,
                 output_paths,
+                output_errors,
                 job.get("content_path"),
                 job.get("cover_template") or "",
                 job.get("cover_image") or "",
+                job.get("provider") or "",
+                job.get("model") or "",
+                job.get("thinking_level") or "",
+                usage_stats_json,
+                technical_params_json,
                 created_at or now,
                 now,
                 completed_at,
@@ -228,6 +262,7 @@ class JobRepository:
         "job_id, source_file, source_language, target_language, profile_id, "
         "output_formats, use_vision, status, progress, current_stage, error, "
         "output_paths_json, output_errors_json, cover_template, cover_image, "
+        "provider, model, thinking_level, usage_stats_json, technical_params_json, "
         "created_at, updated_at, completed_at, user_id"
     )
 
@@ -253,6 +288,25 @@ class JobRepository:
 
     def _row_to_list_dict(self, row: Any) -> Dict:
         """Convert list-query row to job dict (lighter, no dna_json/content_path)."""
+        keys = row.keys() if hasattr(row, "keys") else []
+        usage_stats = None
+        if "usage_stats_json" in keys and row["usage_stats_json"]:
+            try:
+                usage_stats = json.loads(row["usage_stats_json"])
+                if not usage_stats:
+                    usage_stats = None
+            except Exception:
+                usage_stats = None
+
+        technical_params = None
+        if "technical_params_json" in keys and row["technical_params_json"]:
+            try:
+                technical_params = json.loads(row["technical_params_json"])
+                if not technical_params:
+                    technical_params = None
+            except Exception:
+                technical_params = None
+
         return {
             "job_id": row["job_id"],
             "source_file": row["source_file"],
@@ -268,15 +322,20 @@ class JobRepository:
             "dna": None,
             "output_paths": json.loads(row["output_paths_json"]),
             "output_errors": json.loads(
-                (row["output_errors_json"] if "output_errors_json" in row.keys() else None) or "{}"
+                (row["output_errors_json"] if "output_errors_json" in keys else None) or "{}"
             ),
-            "cover_template": (row["cover_template"] if "cover_template" in row.keys() else "") or "",
-            "cover_image": (row["cover_image"] if "cover_image" in row.keys() else "") or "",
+            "cover_template": (row["cover_template"] if "cover_template" in keys else "") or "",
+            "cover_image": (row["cover_image"] if "cover_image" in keys else "") or "",
+            "provider": (row["provider"] if "provider" in keys else "") or "",
+            "model": (row["model"] if "model" in keys else "") or "",
+            "thinking_level": (row["thinking_level"] if "thinking_level" in keys else "") or "",
+            "usage_stats": usage_stats,
+            "technical_params": technical_params,
             "content_path": None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "completed_at": row["completed_at"],
-            "user_id": row["user_id"] if "user_id" in row.keys() else "default_user",
+            "user_id": row["user_id"] if "user_id" in keys else "default_user",
         }
 
     def delete(self, job_id: str) -> bool:
@@ -372,19 +431,36 @@ class JobRepository:
                 WHERE job_id = ?
             """, (progress, stage, datetime.now().isoformat(), job_id))
 
-    def mark_complete(self, job_id: str, output_paths: Dict, output_errors: Optional[Dict] = None) -> None:
-        """Mark job as complete (recording any per-format failures)."""
+    def mark_complete(
+        self,
+        job_id: str,
+        output_paths: Dict,
+        output_errors: Optional[Dict] = None,
+        usage_stats: Optional[Dict] = None,
+        technical_params: Optional[Dict] = None,
+    ) -> None:
+        """Mark job as complete (recording any per-format failures, usage stats, and technical params)."""
         with self._get_connection() as conn:
             now = datetime.now().isoformat()
+            usage_json = json.dumps(usage_stats or {})
+            tech_json = json.dumps(technical_params or {})
             conn.execute("""
                 UPDATE aps_jobs
                 SET status = 'complete', progress = 100.0,
                     current_stage = 'Complete',
                     output_paths_json = ?,
                     output_errors_json = ?,
+                    usage_stats_json = CASE WHEN ? != '{}' THEN ? ELSE usage_stats_json END,
+                    technical_params_json = CASE WHEN ? != '{}' THEN ? ELSE technical_params_json END,
                     updated_at = ?, completed_at = ?
                 WHERE job_id = ?
-            """, (json.dumps(output_paths), json.dumps(output_errors or {}), now, now, job_id))
+            """, (
+                json.dumps(output_paths),
+                json.dumps(output_errors or {}),
+                usage_json, usage_json,
+                tech_json, tech_json,
+                now, now, job_id
+            ))
         self.record_history(job_id, "status", "running", "complete")
 
     def mark_failed(self, job_id: str, error: str) -> None:
@@ -399,6 +475,25 @@ class JobRepository:
 
     def _row_to_dict(self, row: Any) -> Dict:
         """Convert database row to job dict."""
+        keys = row.keys() if hasattr(row, "keys") else []
+        usage_stats = None
+        if "usage_stats_json" in keys and row["usage_stats_json"]:
+            try:
+                usage_stats = json.loads(row["usage_stats_json"])
+                if not usage_stats:
+                    usage_stats = None
+            except Exception:
+                usage_stats = None
+
+        technical_params = None
+        if "technical_params_json" in keys and row["technical_params_json"]:
+            try:
+                technical_params = json.loads(row["technical_params_json"])
+                if not technical_params:
+                    technical_params = None
+            except Exception:
+                technical_params = None
+
         return {
             "job_id": row["job_id"],
             "source_file": row["source_file"],
@@ -414,15 +509,20 @@ class JobRepository:
             "dna": json.loads(row["dna_json"]) if row["dna_json"] else None,
             "output_paths": json.loads(row["output_paths_json"]),
             "output_errors": json.loads(
-                (row["output_errors_json"] if "output_errors_json" in row.keys() else None) or "{}"
+                (row["output_errors_json"] if "output_errors_json" in keys else None) or "{}"
             ),
-            "cover_template": (row["cover_template"] if "cover_template" in row.keys() else "") or "",
-            "cover_image": (row["cover_image"] if "cover_image" in row.keys() else "") or "",
+            "cover_template": (row["cover_template"] if "cover_template" in keys else "") or "",
+            "cover_image": (row["cover_image"] if "cover_image" in keys else "") or "",
+            "provider": (row["provider"] if "provider" in keys else "") or "",
+            "model": (row["model"] if "model" in keys else "") or "",
+            "thinking_level": (row["thinking_level"] if "thinking_level" in keys else "") or "",
+            "usage_stats": usage_stats,
+            "technical_params": technical_params,
             "content_path": row["content_path"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "completed_at": row["completed_at"],
-            "user_id": row["user_id"] if "user_id" in row.keys() else "default_user",
+            "user_id": row["user_id"] if "user_id" in keys else "default_user",
         }
 
     # QA-23: Version history

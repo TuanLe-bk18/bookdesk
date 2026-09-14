@@ -557,6 +557,32 @@ class UniversalPublisher:
             # language when the caller requested 'auto'.
             actual_source_lang = job.dna.language if source_lang == "auto" and job.dna.language else source_lang
 
+            # Auto-detect profile from DNA when 'auto' or unselected
+            actual_profile_id = profile_id
+            if profile_id in ("auto", "", None):
+                detected_genre = (job.dna.genre or "").lower().strip()
+                if detected_genre in PROFILES:
+                    actual_profile_id = detected_genre
+                elif any(k in detected_genre for k in ("academic", "paper", "journal", "research")):
+                    actual_profile_id = "academic_paper"
+                elif any(k in detected_genre for k in ("textbook", "education", "course", "teach")):
+                    actual_profile_id = "textbook"
+                elif any(k in detected_genre for k in ("novel", "fiction", "literary", "story")):
+                    actual_profile_id = "novel"
+                elif any(k in detected_genre for k in ("tech", "manual", "documentation", "guide", "code")):
+                    actual_profile_id = "technical_doc"
+                elif any(k in detected_genre for k in ("business", "report", "corporate", "finance")):
+                    actual_profile_id = "business_report"
+                elif any(k in detected_genre for k in ("poetry", "poem", "verse")):
+                    actual_profile_id = "poetry"
+                else:
+                    actual_profile_id = "essay"
+                logger.info(f"[{job.job_id}] Auto-detected profile from DNA: '{actual_profile_id}' (DNA genre: '{job.dna.genre}')")
+            elif profile_id not in PROFILES:
+                actual_profile_id = "essay"
+
+            job.profile_id = actual_profile_id
+
             # Build the terminology ledger ONCE per job (REQ-02/04/06): explicit
             # glossary terms (if any) + optional auto-extracted terms, merged with
             # glossary winning on conflicts. Never fails the job — any error
@@ -603,7 +629,7 @@ class UniversalPublisher:
             job.translated_chunks = await self._translate_chunks(
                 job.chunks,
                 job.dna,
-                profile_id,
+                actual_profile_id,
                 actual_source_lang,
                 target_lang,
                 lambda p: update_progress(0.55 + p * 0.35, f"Translating chunk {int(p * len(job.chunks))}/{len(job.chunks)}"),
@@ -616,7 +642,7 @@ class UniversalPublisher:
             if bool(_cfg("translation_repair_enabled", True)):
                 update_progress(0.90, "Checking & repairing translation")
                 job.translated_chunks, repaired = await self._repair_suspect_chunks(
-                    job.chunks, job.translated_chunks, job.dna, profile_id, actual_source_lang, target_lang)
+                    job.chunks, job.translated_chunks, job.dna, actual_profile_id, actual_source_lang, target_lang)
                 if repaired:
                     logger.info(f"[{job.job_id}] Repaired {repaired} suspect chunk(s)")
 
@@ -626,7 +652,7 @@ class UniversalPublisher:
             job.assembled_content = await self._assemble(
                 job.translated_chunks,
                 job.dna,
-                profile_id,
+                actual_profile_id,
                 target_lang,
             )
 
@@ -642,7 +668,7 @@ class UniversalPublisher:
                 dna=job.dna,  # Pass DNA for formula detection
                 docx_template=docx_template,  # Professional DOCX template
                 pdf_template=pdf_template,  # Professional PDF template
-                profile_id=profile_id,  # For profile-based template selection
+                profile_id=actual_profile_id,  # For profile-based template selection
                 target_lang=target_lang,  # For i18n in renderers
                 # Pre-built cover: explicit arg wins, else the configured default
                 cover_template=cover_template or (str(_cfg("cover_template", "")).strip() or None),
@@ -659,7 +685,7 @@ class UniversalPublisher:
                     job.translated_chunks,
                     source_lang,
                     target_lang,
-                    profile_id,
+                    actual_profile_id,
                 )
                 logger.info(f"Verification: {job.verification.overall_quality.value} ({job.verification.score:.2f})")
 

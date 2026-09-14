@@ -42,7 +42,7 @@ class PublishRequest(BaseModel):
     """Request to start a publishing job"""
     source_language: str = Field(default="en", description="Source language code")
     target_language: str = Field(default="vi", description="Target language code")
-    profile_id: str = Field(default="novel", description="Publishing profile ID")
+    profile_id: str = Field(default="auto", description="Publishing profile ID or 'auto' for DNA detection")
     output_formats: List[str] = Field(
         default=["docx"],
         description="Output formats to generate"
@@ -53,7 +53,7 @@ class PublishRequest(BaseModel):
             "example": {
                 "source_language": "en",
                 "target_language": "vi",
-                "profile_id": "novel",
+                "profile_id": "auto",
                 "output_formats": ["docx", "pdf", "epub"]
             }
         },
@@ -63,7 +63,7 @@ class PublishTextRequest(BaseModel):
     content: str = Field(..., max_length=5_000_000, description="Document content to publish")
     source_language: str = Field(default="en", max_length=10)
     target_language: str = Field(default="vi", max_length=10)
-    profile_id: str = Field(default="novel", max_length=100)
+    profile_id: str = Field(default="auto", max_length=100)
     output_formats: List[str] = Field(default=["docx"])
     filename: str = Field(default="document", max_length=500, description="Base filename for outputs")
     docx_template: str = Field(
@@ -82,6 +82,9 @@ class PublishTextRequest(BaseModel):
         default=None,
         description="Server path to an uploaded cover image; wins over cover_template"
     )
+    provider: Optional[str] = Field(default=None, description="AI provider")
+    model: Optional[str] = Field(default=None, description="Model name")
+    thinking_level: Optional[str] = Field(default="high", description="Thinking level: 'high', 'medium', 'low', 'off'")
 
 
 # ==================== RESPONSE MODELS ====================
@@ -123,11 +126,15 @@ class UsageStatsResponse(BaseModel):
     """Token and time usage statistics"""
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_thinking_tokens: int = 0
     total_tokens: int = 0
     total_elapsed_seconds: float = 0.0
     total_calls: int = 0
     estimated_cost_usd: float = 0.0
+    total_cost_usd: float = 0.0
+    total_cost_vnd: Optional[int] = None
     calls_by_provider: Dict[str, int] = {}
+    models_breakdown: Dict[str, Any] = {}
 
 
 class JobResponseV2(BaseModel):
@@ -145,6 +152,11 @@ class JobResponseV2(BaseModel):
     profile_id: str
     output_formats: List[str]
 
+    # Model & Config info
+    provider: str = ""
+    model: str = ""
+    thinking_level: str = ""
+
     # Results (when available)
     dna: Optional[DocumentDNAResponse] = None
     chunks_count: int = 0
@@ -155,13 +167,13 @@ class JobResponseV2(BaseModel):
     # Cover audit: what the caller asked for (empty string = no cover)
     cover_template: str = ""
 
-
     # Verification (when available)
     quality_score: Optional[float] = None
     quality_level: Optional[str] = None
 
     # Usage statistics
     usage_stats: Optional[UsageStatsResponse] = None
+    technical_params: Optional[Dict[str, Any]] = None
     elapsed_time_seconds: float = 0.0
 
     # Timestamps

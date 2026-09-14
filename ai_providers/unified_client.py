@@ -49,6 +49,8 @@ class UsageStats:
     elapsed_seconds: float = 0.0
     provider: str = ""
     model: str = ""
+    thinking_level: str = ""
+    thinking_tokens: int = 0
 
     # Cost per 1M tokens (input/output) - approximate rates.
     # NOTE: keep legacy keys for back-compat; add current-family models.
@@ -65,25 +67,40 @@ class UsageStats:
         "gemini-2.0-flash-exp": (0.10, 0.40),
         "gemini-1.5-pro": (1.25, 5.00),
         "gemini-1.5-flash": (0.075, 0.30),
+        "gemini-2.5-pro": (1.25, 5.00),
+        "google/gemini-2.5-pro": (1.25, 5.00),
+        "gemini-2.5-flash": (0.15, 0.60),
+        "google/gemini-2.5-flash": (0.15, 0.60),
+        "gemini-3.5-flash-lite": (0.075, 0.30),
+        "google/gemini-3.5-flash-lite": (0.075, 0.30),
+        "gemini-3.8-flash": (0.75, 3.75),
+        "google/gemini-3.8-flash": (0.75, 3.75),
+        "gemini-3.1-pro-preview": (2.00, 12.00),
+        "google/gemini-3.1-pro-preview": (2.00, 12.00),
+        "gemini-3.7-flash": (0.75, 3.75),
+        "google/gemini-3.7-flash": (0.75, 3.75),
     }
 
     @property
     def cost_usd(self) -> float:
-        """Estimate cost in USD"""
-        rates = self.COST_RATES.get(self.model, (1.0, 3.0))
+        """Estimate cost in USD including reasoning/thinking tokens"""
+        rates = self.COST_RATES.get(self.model, (0.75, 3.75))
+        billed_output = max(self.output_tokens + self.thinking_tokens, self.total_tokens - self.input_tokens)
         input_cost = (self.input_tokens / 1_000_000) * rates[0]
-        output_cost = (self.output_tokens / 1_000_000) * rates[1]
+        output_cost = (billed_output / 1_000_000) * rates[1]
         return round(input_cost + output_cost, 6)
 
     def to_dict(self) -> Dict:
         return {
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
+            "thinking_tokens": self.thinking_tokens,
             "total_tokens": self.total_tokens,
             "elapsed_seconds": round(self.elapsed_seconds, 2),
             "cost_usd": self.cost_usd,
             "provider": self.provider,
             "model": self.model,
+            "thinking_level": self.thinking_level,
         }
 
 
@@ -92,35 +109,71 @@ class CumulativeStats:
     """Cumulative statistics across multiple API calls"""
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_thinking_tokens: int = 0
     total_tokens: int = 0
     total_elapsed_seconds: float = 0.0
     total_calls: int = 0
     calls_by_provider: Dict[str, int] = field(default_factory=dict)
+    models_breakdown: Dict[str, Dict] = field(default_factory=dict)
 
     def add(self, stats: UsageStats):
         """Add stats from a single call"""
         self.total_input_tokens += stats.input_tokens
         self.total_output_tokens += stats.output_tokens
+        self.total_thinking_tokens += stats.thinking_tokens
         self.total_tokens += stats.total_tokens
         self.total_elapsed_seconds += stats.elapsed_seconds
         self.total_calls += 1
         self.calls_by_provider[stats.provider] = self.calls_by_provider.get(stats.provider, 0) + 1
 
-    def estimate_cost(self, model: str = "gpt-4o-mini") -> float:
-        """Estimate total cost"""
-        rates = UsageStats.COST_RATES.get(model, (1.0, 3.0))
+        # Per-model breakdown (including thinking level)
+        m_key = stats.model or stats.provider or "unknown"
+        if stats.thinking_level:
+            m_key = f"{m_key} [thinking: {stats.thinking_level}]"
+        if m_key not in self.models_breakdown:
+            self.models_breakdown[m_key] = {
+                "model": stats.model or "unknown",
+                "provider": stats.provider,
+                "thinking_level": stats.thinking_level,
+                "calls": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "thinking_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": 0.0,
+                "elapsed_seconds": 0.0,
+            }
+        mb = self.models_breakdown[m_key]
+        mb["calls"] += 1
+        mb["input_tokens"] += stats.input_tokens
+        mb["output_tokens"] += stats.output_tokens
+        mb["thinking_tokens"] += stats.thinking_tokens
+        mb["total_tokens"] += stats.total_tokens
+        mb["cost_usd"] = round(mb["cost_usd"] + stats.cost_usd, 6)
+        mb["elapsed_seconds"] = round(mb["elapsed_seconds"] + stats.elapsed_seconds, 2)
+
+    def estimate_cost(self, model: Optional[str] = None) -> float:
+        """Estimate total cost including reasoning/thinking tokens."""
+        if self.models_breakdown:
+            return round(sum(m["cost_usd"] for m in self.models_breakdown.values()), 4)
+        target_model = model or "gemini-3.8-flash"
+        rates = UsageStats.COST_RATES.get(target_model, (0.75, 3.75))
+        # Non-input tokens (visible output + thinking tokens) are billed at output rate by Google Cloud
+        billed_output_tokens = max(self.total_output_tokens + self.total_thinking_tokens, self.total_tokens - self.total_input_tokens)
         input_cost = (self.total_input_tokens / 1_000_000) * rates[0]
-        output_cost = (self.total_output_tokens / 1_000_000) * rates[1]
+        output_cost = (billed_output_tokens / 1_000_000) * rates[1]
         return round(input_cost + output_cost, 4)
 
     def to_dict(self) -> Dict:
         return {
             "total_input_tokens": self.total_input_tokens,
             "total_output_tokens": self.total_output_tokens,
+            "total_thinking_tokens": self.total_thinking_tokens,
             "total_tokens": self.total_tokens,
             "total_elapsed_seconds": round(self.total_elapsed_seconds, 2),
             "total_calls": self.total_calls,
             "calls_by_provider": self.calls_by_provider,
+            "models_breakdown": self.models_breakdown,
             "estimated_cost_usd": self.estimate_cost(),
         }
 
@@ -201,7 +254,8 @@ class UnifiedLLMClient:
         "rate_limit",
         "rate limit",
         "too many requests",
-        "429",
+        "resource_exhausted",
+        "quota_exceeded",
     ]
 
     INVALID_KEY_PATTERNS = [
@@ -249,28 +303,48 @@ class UnifiedLLMClient:
         },
         "gemini": {
             "env_key": "GOOGLE_API_KEY",
-            # Refreshed from experimental -exp alias to the stable GA name.
+            # Stable GA baseline; overridden by GEMINI_TEXT_MODEL in .env (e.g. gemini-2.5-pro)
             "text_model": "gemini-2.0-flash",
             "vision_model": "gemini-2.0-flash",
             "text_model_env": "GEMINI_TEXT_MODEL",
             "vision_model_env": "GEMINI_VISION_MODEL",
+            "fallback_models_env": "GEMINI_FALLBACK_MODELS",
         },
     }
 
-    def __init__(self, preferred_provider: Optional[str] = None, api_key: Optional[str] = None):
+    def __init__(
+        self,
+        preferred_provider: Optional[str] = None,
+        api_key: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+        model: Optional[str] = None,
+    ):
         """
         Initialize the unified client.
 
         Args:
             preferred_provider: Preferred provider to try first (optional)
             api_key: User-provided API key (overrides environment variable)
+            thinking_level: Thinking level for reasoning models (e.g. 'high', 'medium', 'low', 'off')
+            model: Model name override for the preferred provider (optional)
         """
-        self.preferred_provider = preferred_provider
+        self.preferred_provider = preferred_provider or os.environ.get("PROVIDER")
         self._user_api_key = api_key  # User-provided key
+        self.thinking_level = thinking_level or os.environ.get("GEMINI_THINKING_LEVEL", "high")
         self._clients: Dict[str, Any] = {}
         self._provider_status: Dict[str, ProviderHealth] = {}
         self._current_provider: Optional[str] = None
         self._validated = False
+        # Vertex AI configuration for Gemini provider
+        self._use_vertex_ai = os.environ.get("USE_VERTEX_AI", "false").lower() in ("true", "1", "yes")
+        self._vertex_project_id = os.environ.get("VERTEX_PROJECT_ID", "vipassana-1-497714")
+        self._vertex_location = os.environ.get("VERTEX_LOCATION", "global")
+        self._vertex_creds = None
+        # Provider orders (env-overridable)
+        env_order = [p.strip() for p in os.environ.get("PROVIDER_ORDER", "").split(",") if p.strip()]
+        self.PROVIDER_ORDER = env_order if env_order else list(self.PROVIDER_ORDER)
+        env_vision_order = [p.strip() for p in os.environ.get("VISION_PROVIDER_ORDER", "").split(",") if p.strip()]
+        self.VISION_PROVIDER_ORDER = env_vision_order if env_vision_order else list(self.VISION_PROVIDER_ORDER)
         # Provider health with TTL: {provider: benched_until_epoch}.
         # A provider that hit a transient error is only skipped until the TTL
         # expires, instead of being benched for the whole process lifetime.
@@ -280,6 +354,12 @@ class UnifiedLLMClient:
         # Per-instance model registry (env-overridable). Falls back to the
         # class-level PROVIDER_CONFIG defaults.
         self.PROVIDER_CONFIG = self._build_provider_config()
+        if model:
+            target_prov = self.preferred_provider or os.environ.get("PROVIDER") or "gemini"
+            if target_prov in self.PROVIDER_CONFIG:
+                self.PROVIDER_CONFIG[target_prov]["text_model"] = model
+                if self.PROVIDER_CONFIG[target_prov].get("vision_model"):
+                    self.PROVIDER_CONFIG[target_prov]["vision_model"] = model
         # Usage tracking
         self._cumulative_stats = CumulativeStats()
         self._job_start_time: Optional[float] = None
@@ -297,10 +377,15 @@ class UnifiedLLMClient:
             entry = dict(base)
             text_env = base.get("text_model_env")
             vision_env = base.get("vision_model_env")
+            fallback_env = base.get("fallback_models_env")
             if text_env and os.environ.get(text_env):
                 entry["text_model"] = os.environ[text_env].strip()
             if vision_env and os.environ.get(vision_env) and base.get("vision_model") is not None:
                 entry["vision_model"] = os.environ[vision_env].strip()
+            if fallback_env and os.environ.get(fallback_env):
+                entry["fallback_models"] = [m.strip() for m in os.environ[fallback_env].split(",") if m.strip()]
+            else:
+                entry["fallback_models"] = []
             config[provider] = entry
         return config
 
@@ -323,11 +408,37 @@ class UnifiedLLMClient:
             return False
         return True
 
+    def _get_vertex_token(self) -> Optional[str]:
+        """Get or refresh OAuth2 bearer token for Vertex AI from ADC."""
+        try:
+            # If GOOGLE_APPLICATION_CREDENTIALS points to a non-existent file, ignore it
+            gac = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+            if gac and not os.path.exists(gac):
+                del os.environ["GOOGLE_APPLICATION_CREDENTIALS"]
+
+            import google.auth
+            import google.auth.transport.requests
+            if not self._vertex_creds:
+                creds, project = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+                self._vertex_creds = creds
+                if not self._vertex_project_id and project:
+                    self._vertex_project_id = project
+            if not self._vertex_creds.valid or self._vertex_creds.expired:
+                auth_req = google.auth.transport.requests.Request()
+                self._vertex_creds.refresh(auth_req)
+            return self._vertex_creds.token
+        except Exception as e:
+            logger.error(f"Failed to obtain Vertex AI credentials via ADC: {e}")
+            return None
+
     def _get_api_key(self, provider: str) -> Optional[str]:
         """Get API key for a provider. User-provided key takes priority."""
         # If user provided an API key, use it for the preferred provider
         if self._user_api_key and provider == self.preferred_provider:
             return self._user_api_key
+
+        if provider == "gemini" and self._use_vertex_ai:
+            return self._get_vertex_token()
 
         # Otherwise, fall back to environment variable
         config = self.PROVIDER_CONFIG.get(provider)
@@ -337,11 +448,12 @@ class UnifiedLLMClient:
 
     def _classify_error(self, error: Exception) -> ProviderStatus:
         """Classify an error into a status type."""
+        import re
         error_str = str(error).lower()
 
         if any(p in error_str for p in self.BILLING_ERROR_PATTERNS):
             return ProviderStatus.NO_CREDIT
-        if any(p in error_str for p in self.RATE_LIMIT_PATTERNS):
+        if bool(re.search(r"\b429\b", error_str)) or any(p in error_str for p in self.RATE_LIMIT_PATTERNS):
             return ProviderStatus.RATE_LIMITED
         if any(p in error_str for p in self.INVALID_KEY_PATTERNS):
             return ProviderStatus.INVALID_KEY
@@ -373,6 +485,25 @@ class UnifiedLLMClient:
 
     async def _get_client(self, provider: str):
         """Get or create async client for a provider."""
+        if provider == "gemini" and self._use_vertex_ai:
+            token = self._get_vertex_token()
+            if not token:
+                raise ValueError("Could not acquire Vertex AI credentials from ADC")
+            if provider in self._clients:
+                self._clients[provider].api_key = token
+                return self._clients[provider]
+
+            from openai import AsyncOpenAI
+            if self._vertex_location == "global":
+                base_url = f"https://aiplatform.googleapis.com/v1beta1/projects/{self._vertex_project_id}/locations/global/endpoints/openapi"
+            else:
+                base_url = f"https://{self._vertex_location}-aiplatform.googleapis.com/v1beta1/projects/{self._vertex_project_id}/locations/{self._vertex_location}/endpoints/openapi"
+            self._clients[provider] = AsyncOpenAI(
+                api_key=token,
+                base_url=base_url
+            )
+            return self._clients[provider]
+
         if provider in self._clients:
             return self._clients[provider]
 
@@ -436,11 +567,25 @@ class UnifiedLLMClient:
                     model=config["text_model"]
                 )
             else:  # openai, deepseek, or gemini (OpenAI-compatible)
-                response = await client.chat.completions.create(
-                    model=config["text_model"],
-                    messages=[{"role": "user", "content": "Hi"}],
-                    max_tokens=10
-                )
+                model = config["text_model"]
+                if provider == "gemini" and self._use_vertex_ai and not model.startswith("google/"):
+                    model = f"google/{model}"
+                call_kwargs = {
+                    "model": model,
+                    "messages": [{"role": "user", "content": "Hi"}],
+                    "max_tokens": 150,
+                }
+                if provider == "gemini":
+                    thinking_level = os.environ.get("GEMINI_THINKING_LEVEL", "high")
+                    if thinking_level:
+                        call_kwargs["extra_body"] = {
+                            "google": {
+                                "thinking_config": {
+                                    "thinking_level": thinking_level
+                                }
+                            }
+                        }
+                response = await client.chat.completions.create(**call_kwargs)
                 return ProviderHealth(
                     provider=provider,
                     status=ProviderStatus.AVAILABLE,
@@ -490,7 +635,8 @@ class UnifiedLLMClient:
                 return self.preferred_provider
 
         # Try providers in order
-        for provider in self.PROVIDER_ORDER:
+        env_order = [p.strip() for p in os.environ.get("PROVIDER_ORDER", "").split(",") if p.strip()]
+        for provider in (env_order or self.PROVIDER_ORDER):
             if provider in self._failed_providers:
                 continue
 
@@ -572,7 +718,7 @@ class UnifiedLLMClient:
     async def chat(
         self,
         messages: List[Dict],
-        max_tokens: int = 4096,
+        max_tokens: int = 65536,
         response_format: Optional[Dict] = None,
         temperature: Optional[float] = None,
         cache_system: bool = False,
@@ -596,9 +742,12 @@ class UnifiedLLMClient:
         """
         has_vision = self._has_vision_content(messages)
 
+        env_provider_order = [p.strip() for p in os.environ.get("PROVIDER_ORDER", "").split(",") if p.strip()]
+        env_vision_order = [p.strip() for p in os.environ.get("VISION_PROVIDER_ORDER", "").split(",") if p.strip()]
+
         # For vision requests, use VISION_PROVIDER_ORDER (Claude first, then OpenAI)
         if has_vision:
-            provider_order = self.VISION_PROVIDER_ORDER
+            provider_order = env_vision_order or self.VISION_PROVIDER_ORDER
             # Auto-select first available vision provider
             if not self._current_provider or self._current_provider not in provider_order:
                 for p in provider_order:
@@ -606,15 +755,16 @@ class UnifiedLLMClient:
                         api_key = self._get_api_key(p)
                         if api_key and self.PROVIDER_CONFIG[p].get("vision_model"):
                             self._current_provider = p
-                            logger.info(f"🔍 Vision request: using {p} (priority: Claude → OpenAI → Gemini)")
+                            logger.info(f"🔍 Vision request: using {p} (priority: {' → '.join(provider_order)})")
                             break
         else:
-            provider_order = self.PROVIDER_ORDER
+            provider_order = env_provider_order or self.PROVIDER_ORDER
             # Auto-validate on first call for text requests
             if not self._validated:
                 await self.auto_select_provider()
 
         providers_tried = []
+        models_tried = set()
         last_error = None
         max_rate_limit_retries = int(os.environ.get("PROVIDER_RATE_LIMIT_RETRIES", "4"))
         backoff_base = float(os.environ.get("PROVIDER_BACKOFF_BASE", "2.0"))
@@ -635,9 +785,29 @@ class UnifiedLLMClient:
 
                 logger.error(f"❌ {self._current_provider} failed: {status.value} - {str(e)[:200]}")
 
-                # Rate limit: back off in place and retry the SAME provider a few
-                # times (with exponential backoff + jitter) before failing over.
+                # Rate limit: try fallback model for this provider or back off in place
                 if status == ProviderStatus.RATE_LIMITED:
+                    fb_models = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("fallback_models", [])
+                    curr_model = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("text_model")
+                    if curr_model:
+                        models_tried.add(curr_model)
+                    switched_model = False
+                    for fb_m in fb_models:
+                        if fb_m not in models_tried:
+                            models_tried.add(fb_m)
+                            logger.warning(
+                                f"🔄 {self._current_provider} rate-limited on {curr_model}; "
+                                f"switching to fallback model: {fb_m}"
+                            )
+                            self.PROVIDER_CONFIG[self._current_provider]["text_model"] = fb_m
+                            if has_vision and self.PROVIDER_CONFIG[self._current_provider].get("vision_model"):
+                                self.PROVIDER_CONFIG[self._current_provider]["vision_model"] = fb_m
+                            rate_limit_attempts = 0
+                            switched_model = True
+                            break
+                    if switched_model:
+                        continue
+
                     if rate_limit_attempts < max_rate_limit_retries:
                         delay = self._backoff_delay(rate_limit_attempts, backoff_base, backoff_cap)
                         rate_limit_attempts += 1
@@ -658,7 +828,7 @@ class UnifiedLLMClient:
 
                     # Find next available provider (use vision order for vision requests)
                     next_provider = None
-                    search_order = self.VISION_PROVIDER_ORDER if has_vision else self.PROVIDER_ORDER
+                    search_order = (env_vision_order or self.VISION_PROVIDER_ORDER) if has_vision else (env_provider_order or self.PROVIDER_ORDER)
                     for p in search_order:
                         if not self._is_benched(p):
                             # For vision, skip providers that don't support it
@@ -748,13 +918,23 @@ class UnifiedLLMClient:
 
             # Extract usage from Anthropic response
             elapsed = time.time() - start_time
+            raw_input = response.usage.input_tokens if hasattr(response, 'usage') else 0
+            raw_output = response.usage.output_tokens if hasattr(response, 'usage') else 0
+            raw_thinking = 0
+            if hasattr(response, 'usage'):
+                raw_thinking = getattr(response.usage, "thinking_tokens", 0) or 0
+                if not raw_thinking and hasattr(response.usage, "output_tokens_details"):
+                    raw_thinking = getattr(response.usage.output_tokens_details, "thinking_tokens", 0) or 0
+            raw_total = raw_input + raw_output + raw_thinking
             usage = UsageStats(
-                input_tokens=response.usage.input_tokens if hasattr(response, 'usage') else 0,
-                output_tokens=response.usage.output_tokens if hasattr(response, 'usage') else 0,
-                total_tokens=(response.usage.input_tokens + response.usage.output_tokens) if hasattr(response, 'usage') else 0,
+                input_tokens=raw_input,
+                output_tokens=raw_output,
+                thinking_tokens=raw_thinking,
+                total_tokens=raw_total,
                 elapsed_seconds=elapsed,
                 provider=provider,
                 model=model,
+                thinking_level="",
             )
             self._cumulative_stats.add(usage)
 
@@ -789,6 +969,9 @@ class UnifiedLLMClient:
             else:
                 model = config["text_model"]
 
+            if provider == "gemini" and self._use_vertex_ai and not model.startswith("google/"):
+                model = f"google/{model}"
+
             call_kwargs = {
                 "model": model,
                 "messages": converted_messages,
@@ -799,17 +982,42 @@ class UnifiedLLMClient:
             if response_format and not has_vision:
                 call_kwargs["response_format"] = response_format
 
+            active_thinking_level = kwargs.get("thinking_level") or getattr(self, "thinking_level", None) or os.environ.get("GEMINI_THINKING_LEVEL", "high")
+            if provider == "gemini":
+                if active_thinking_level and str(active_thinking_level).lower() != "off":
+                    call_kwargs["extra_body"] = {
+                        "google": {
+                            "thinking_config": {
+                                "thinking_level": active_thinking_level
+                            }
+                        }
+                    }
+
             response = await client.chat.completions.create(**call_kwargs)
 
-            # Extract usage from OpenAI response
+            # Extract usage from OpenAI/Gemini response
             elapsed = time.time() - start_time
+            raw_input = (getattr(response.usage, "prompt_tokens", 0) or 0) if response.usage else 0
+            raw_output = (getattr(response.usage, "completion_tokens", 0) or 0) if response.usage else 0
+            raw_total = (getattr(response.usage, "total_tokens", 0) or 0) if response.usage else 0
+
+            reasoning_tokens = 0
+            if response.usage:
+                details = getattr(response.usage, "completion_tokens_details", None)
+                if details:
+                    reasoning_tokens = getattr(details, "reasoning_tokens", 0) or 0
+            if not reasoning_tokens and raw_total > (raw_input + raw_output):
+                reasoning_tokens = raw_total - raw_input - raw_output
+
             usage = UsageStats(
-                input_tokens=response.usage.prompt_tokens if response.usage else 0,
-                output_tokens=response.usage.completion_tokens if response.usage else 0,
-                total_tokens=response.usage.total_tokens if response.usage else 0,
+                input_tokens=raw_input,
+                output_tokens=raw_output,
+                thinking_tokens=reasoning_tokens,
+                total_tokens=raw_total or (raw_input + raw_output + reasoning_tokens),
                 elapsed_seconds=elapsed,
                 provider=provider,
                 model=model,
+                thinking_level=str(active_thinking_level) if provider == "gemini" else "",
             )
             self._cumulative_stats.add(usage)
 
@@ -825,7 +1033,11 @@ class UnifiedLLMClient:
                     f"max_tokens={max_tokens}); translation chunk may be incomplete."
                 )
 
-            return Response(response.choices[0].message.content, usage,
+            content = ""
+            if response.choices and response.choices[0].message:
+                content = response.choices[0].message.content or ""
+
+            return Response(content, usage,
                             truncated=truncated, finish_reason=finish_reason)
 
     def get_current_provider(self) -> Optional[str]:

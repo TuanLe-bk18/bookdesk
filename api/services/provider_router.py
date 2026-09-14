@@ -81,6 +81,12 @@ COLD_START_DEFAULTS: Dict[str, Dict] = {
         "latency_ms": 1200,
         "strengths": {"zh→*", "*→zh", "general"},
     },
+    "gemini": {
+        "quality": 0.88,
+        "cost_per_1k": 0.003,
+        "latency_ms": 900,
+        "strengths": {"en→vi", "general", "fast", "academic", "technical"},
+    },
 }
 
 # Known provider affinities for language pairs
@@ -88,13 +94,14 @@ LANGUAGE_AFFINITIES: Dict[str, List[str]] = {
     "openai": ["en→vi", "en→ja", "en→zh", "en→ko", "en→de", "en→fr"],
     "anthropic": ["en→vi", "ja→en", "de→en", "fr→en", "academic"],
     "deepseek": ["zh→en", "en→zh", "zh→vi", "zh→ja"],
+    "gemini": ["en→vi", "en→ja", "en→zh", "general"],
 }
 
 # Quality threshold for "good enough"
 DEFAULT_QUALITY_THRESHOLD = 0.6
 
 # Available providers (must match UnifiedLLMClient.PROVIDER_ORDER)
-KNOWN_PROVIDERS = ["openai", "anthropic", "deepseek"]
+KNOWN_PROVIDERS = ["gemini", "openai", "anthropic", "deepseek"]
 
 
 # ---------------------------------------------------------------------------

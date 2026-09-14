@@ -91,7 +91,7 @@ class ProviderMetrics:
 
 @dataclass
 class CallRecord:
-    """One completed LLM call for recording."""
+    """One completed LLM call (or batch of calls from a job) for recording."""
 
     provider: str
     language_pair: str  # "en→vi"
@@ -104,6 +104,7 @@ class CallRecord:
     output_tokens: int = 0
     model: str = ""
     timestamp: float = 0.0
+    calls_count: int = 1
 
     def __post_init__(self):
         if self.timestamp == 0.0:
@@ -162,14 +163,14 @@ class ProviderStatsTracker:
 
             m = self._metrics[key]
             if call.success:
-                m.success_count += 1
+                m.success_count += call.calls_count
                 m.total_latency_ms += call.latency_ms
-                m.total_quality_score += call.quality_score
+                m.total_quality_score += (call.quality_score * call.calls_count)
                 m.total_cost_usd += call.cost_usd
                 m.total_input_tokens += call.input_tokens
                 m.total_output_tokens += call.output_tokens
             else:
-                m.failure_count += 1
+                m.failure_count += call.calls_count
 
             self._dirty = True
 

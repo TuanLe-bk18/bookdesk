@@ -265,3 +265,93 @@ class TestDashboardRoutes:
     def test_best_value_endpoint(self, client):
         resp = client.get("/api/dashboard/best-value")
         assert resp.status_code == 200
+
+    def test_estimate_file_endpoint(self, client):
+        sample_txt = b"This is a test document with several words for translation testing."
+        files = {"file": ("test.txt", sample_txt, "text/plain")}
+        resp = client.post("/api/dashboard/estimate-file", files=files, data={"thinking_level": "high"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["filename"] == "test.txt"
+        assert data["words"] > 0
+        assert data["cost_usd"] >= 0
+        assert "cost_vnd" in data
+        assert "total_tokens" in data
+
+    def test_cost_by_file_and_model_endpoints(self, client):
+        resp_file = client.get("/api/dashboard/cost-by-file")
+        assert resp_file.status_code == 200
+        assert isinstance(resp_file.json(), list)
+
+        resp_model = client.get("/api/dashboard/cost-by-model")
+        assert resp_model.status_code == 200
+        assert isinstance(resp_model.json(), list)
+
+
+class TestCostByFileAndModel:
+    def test_cost_by_file_with_mock_repo(self, tracker):
+        mock_jobs = [
+            {
+                "job_id": "job-1",
+                "source_file": "paper.pdf",
+                "status": "completed",
+                "source_language": "en",
+                "target_language": "vi",
+                "provider": "gemini",
+                "model": "gemini-3.8-flash",
+                "thinking_level": "high",
+                "created_at": "2026-03-30T10:00:00",
+                "completed_at": "2026-03-30T10:01:00",
+                "usage_stats": {
+                    "total_input_tokens": 1000,
+                    "total_output_tokens": 200,
+                    "total_thinking_tokens": 5000,
+                    "total_tokens": 6200,
+                    "total_cost_usd": 0.0202,
+                    "total_cost_vnd": 507,
+                    "total_elapsed_seconds": 15.5,
+                    "total_calls": 2,
+                    "models_breakdown": {
+                        "gemini-3.8-flash [thinking: high]": {
+                            "model": "gemini-3.8-flash",
+                            "thinking_level": "high",
+                            "calls": 2,
+                            "input_tokens": 1000,
+                            "output_tokens": 200,
+                            "thinking_tokens": 5000,
+                            "total_tokens": 6200,
+                            "cost_usd": 0.0202,
+                            "elapsed_seconds": 15.5,
+                        }
+                    }
+                },
+                "technical_params": {
+                    "temperature": 0.3,
+                    "thinking_level": "high",
+                }
+            }
+        ]
+        class MockRepo:
+            def get_all_jobs(self, limit=100, user_id=None):
+                return mock_jobs
+
+        dashboard = CostDashboard(tracker, repo=MockRepo())
+        file_costs = dashboard.get_cost_by_file()
+        assert len(file_costs) == 1
+        fc = file_costs[0]
+        assert fc["job_id"] == "job-1"
+        assert fc["filename"] == "paper.pdf"
+        assert fc["thinking_tokens"] == 5000
+        assert fc["thinking_level"] == "high"
+        assert fc["cost_usd"] == 0.0202
+        assert fc["cost_vnd"] == 507
+
+        model_costs = dashboard.get_cost_by_model()
+        assert len(model_costs) == 1
+        mc = model_costs[0]
+        assert mc["model"] == "gemini-3.8-flash"
+        assert mc["thinking_level"] == "high"
+        assert mc["calls"] == 2
+        assert mc["thinking_tokens"] == 5000
+        assert mc["cost_usd"] == 0.0202
+
