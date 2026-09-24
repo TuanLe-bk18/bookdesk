@@ -224,7 +224,7 @@ export default function JobDetailPage({
       </div>
 
       {/* Fallback Model Approval Alert / Modal */}
-      {job.status === "waiting_approval" && job.pending_fallback && (
+      {(job.status === "waiting_approval" || !!job.pending_fallback) && job.pending_fallback && (
         <Card
           className="border-2 shadow-md animate-in fade-in slide-in-from-top-2"
           style={{

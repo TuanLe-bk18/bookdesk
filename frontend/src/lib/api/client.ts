@@ -146,7 +146,7 @@ function mapV2Job(data: Record<string, unknown>): TranslationJob {
   const outputPaths = (data.output_paths as Record<string, string>) || {};
   return {
     id: (data.job_id as string) || "",
-    status: mapV2Status(data.status as string),
+    status: (data.pending_fallback && data.status !== "complete") ? "waiting_approval" : mapV2Status(data.status as string),
     source_language: (data.source_language as string) || "",
     target_language: (data.target_language as string) || "",
     source_filename: (data.source_file as string) || "",

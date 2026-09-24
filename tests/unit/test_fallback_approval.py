@@ -113,6 +113,7 @@ async def test_fallback_rejection_raises_error():
 async def test_service_submit_fallback_decision():
     """Verify APSV2Service submit_fallback_decision correctly resumes waiting job."""
     service = APSV2Service()
+    service._repo = MagicMock()
     job_id = "test-job-fallback-123"
 
     job = {
@@ -143,6 +144,7 @@ async def test_service_submit_fallback_decision():
 async def test_concurrent_chunks_share_fallback_approval():
     """Verify multiple concurrent chunks in same job share a single approval event."""
     service = APSV2Service()
+    service._repo = MagicMock()
     job_id = "test-job-concurrent-approval"
 
     job = {

@@ -10,7 +10,7 @@
  * In production NEXT_PUBLIC_API_URL is always set; the localhost fallback is
  * dev-only.
  */
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 /** Base websocket URL (…/ws is appended by callers as needed). */
 export const WS_URL = API_BASE.replace(/^http/, "ws") + "/ws";

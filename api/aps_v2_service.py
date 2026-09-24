@@ -474,8 +474,10 @@ class APSV2Service:
 
             def progress_callback(progress: float, stage: str):
                 job["progress"] = progress * 100  # Convert to percentage
-                job["current_stage"] = stage
-                job["status"] = "running"
+                # Preserve WAITING_APPROVAL state if a sibling chunk is awaiting approval
+                if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback"):
+                    job["current_stage"] = stage
+                    job["status"] = "running"
                 logger.debug(f"[{job_id}] {progress*100:.1f}% - {stage}")
 
                 # Sync usage stats from LLM client
@@ -486,7 +488,8 @@ class APSV2Service:
                 now = time.time()
                 last_update = self._last_db_update.get(job_id, 0)
                 if now - last_update >= self._db_update_interval:
-                    self._repo.update_progress(job_id, job["progress"], stage)
+                    if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback"):
+                        self._repo.update_progress(job_id, job["progress"], stage)
                     self._last_db_update[job_id] = now
 
                     # Broadcast progress via WebSocket
