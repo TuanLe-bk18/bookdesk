@@ -94,8 +94,27 @@ export function useJob(jobId: string | null) {
     enabled: !!jobId,
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      if (status === "processing" || status === "pending") return 10_000;
+      if (status === "processing" || status === "pending" || status === "waiting_approval") return 3_000;
       return false;
+    },
+  });
+}
+
+export function useSubmitFallbackDecision() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      jobId,
+      action,
+      model,
+    }: {
+      jobId: string;
+      action: "approve" | "retry" | "cancel";
+      model?: string;
+    }) => jobs.submitFallbackDecision(jobId, action, model),
+    onSuccess: (_, { jobId }) => {
+      queryClient.invalidateQueries({ queryKey: ["job", jobId] });
+      queryClient.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
 }

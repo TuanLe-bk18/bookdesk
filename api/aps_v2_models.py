@@ -24,6 +24,7 @@ class JobStatusV2(str, Enum):
     COMPLETE = "complete"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    WAITING_APPROVAL = "waiting_approval"
 
 
 class OutputFormatV2(str, Enum):
@@ -180,6 +181,9 @@ class JobResponseV2(BaseModel):
     created_at: datetime
     completed_at: Optional[datetime] = None
 
+    # Fallback approval info (when status is waiting_approval)
+    pending_fallback: Optional[Dict[str, Any]] = None
+
     model_config = ConfigDict(
         json_schema_extra={
             "example": {
@@ -225,3 +229,9 @@ class ErrorResponseV2(BaseModel):
     error: str
     detail: Optional[str] = None
     job_id: Optional[str] = None
+
+
+class FallbackDecisionRequest(BaseModel):
+    """User decision for fallback model request"""
+    action: str = Field(description="Decision: 'approve', 'retry', or 'cancel'")
+    model: Optional[str] = Field(default=None, description="Model to switch to if action is 'approve'")

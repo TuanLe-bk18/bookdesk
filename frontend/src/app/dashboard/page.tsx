@@ -11,6 +11,7 @@ import {
   useJobs,
   useCostByFile,
   useCostByModel,
+  useAllSettings,
 } from "@/lib/api/hooks";
 import { formatCost, formatNumber, formatDate, statusVariant } from "@/lib/utils";
 import {
@@ -51,18 +52,24 @@ export default function DashboardPage() {
   const { data: jobsData } = useJobs({ limit: 20 });
   const { data: fileCosts } = useCostByFile(50);
   const { data: modelCosts } = useCostByModel();
+  const { data: allSettings } = useAllSettings();
   const { t } = useLocale();
 
   const allJobs = jobsData?.jobs || [];
   const activeJobs = allJobs.filter((j) => j.status === "processing" || j.status === "pending");
   const recentCompleted = allJobs.filter((j) => j.status === "completed").slice(0, 5);
 
+  const activeProvider = (allSettings?.general?.provider as string) || "gemini";
+  const activeModel = (allSettings?.general?.model as string) || "gemini-3.8-flash";
+  const activeThinking = (allSettings?.general?.thinking_level as string) || "high";
+  const providerLabel = activeProvider === "gemini" ? "Google Cloud Vertex AI" : activeProvider.toUpperCase();
+
   const providerList = Array.isArray(providers)
     ? providers.map((p) => ({
         ...p,
         cost_usd: p.cost_usd ?? (p as unknown as { total_cost_usd?: number }).total_cost_usd ?? 0,
         calls: p.calls ?? (p as unknown as { total_calls?: number }).total_calls ?? 0,
-        tokens: p.tokens ?? (
+        tokens: (p as unknown as { total_tokens?: number }).total_tokens ?? (
           ((p as unknown as { total_input_tokens?: number }).total_input_tokens ?? 0) +
           ((p as unknown as { total_output_tokens?: number }).total_output_tokens ?? 0)
         ),
@@ -82,7 +89,7 @@ export default function DashboardPage() {
           }}
         >
           <span className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
-          <span>Google Cloud Vertex AI &bull; gemini-3.8-flash (Thinking: High)</span>
+          <span>{providerLabel} &bull; {activeModel} (Thinking: {activeThinking.charAt(0).toUpperCase() + activeThinking.slice(1)})</span>
         </div>
       </div>
 
@@ -441,7 +448,7 @@ export default function DashboardPage() {
                 Chi phí theo từng File đã dịch
               </h3>
               <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
-                {fileCosts.length} tài liệu
+                {(fileCosts || []).filter((f) => f.total_tokens > 0 || f.status === "complete" || f.status === "processing").length} tài liệu
               </span>
             </div>
           </CardHeader>
@@ -460,7 +467,9 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {fileCosts.map((f) => (
+                {(fileCosts || [])
+                  .filter((f) => f.total_tokens > 0 || f.status === "complete" || f.status === "processing")
+                  .map((f) => (
                   <tr
                     key={f.job_id}
                     className="transition-colors duration-100"

@@ -138,18 +138,43 @@ class CostDashboard:
         self._repo = repo
 
     def _get_repo(self) -> Optional[Any]:
-        if self._repo is not None:
-            return self._repo
-        try:
-            from api.job_repository import JobRepository
-            self._repo = JobRepository()
-            return self._repo
-        except Exception as e:
-            logger.warning(f"Could not load JobRepository: {e}")
-            return None
+        return self._repo
 
     def get_overview(self) -> CostOverview:
         """Get high-level cost overview."""
+        repo = self._get_repo()
+        if repo:
+            try:
+                jobs = repo.get_all_jobs(limit=1000)
+                valid_jobs = []
+                for job in jobs:
+                    usage, _ = self._resolve_job_usage_and_tech(job)
+                    if usage and (usage.get("total_tokens", 0) > 0 or usage.get("total_cost_usd", 0.0) > 0 or job.get("status") == "complete"):
+                        valid_jobs.append((job, usage))
+
+                if valid_jobs:
+                    total_cost = sum(u.get("total_cost_usd", 0.0) for _, u in valid_jobs)
+                    total_calls = sum(u.get("total_calls", 1) for _, u in valid_jobs)
+                    total_tokens = sum(u.get("total_tokens", 0) for _, u in valid_jobs)
+                    providers = {j.get("provider") or "gemini" for j, _ in valid_jobs}
+                    lang_pairs = sorted({
+                        f"{j.get('source_language', '*')}\u2192{j.get('target_language', '*')}"
+                        for j, _ in valid_jobs
+                        if j.get("source_language") and j.get("target_language")
+                    })
+                    return CostOverview(
+                        total_cost_usd=round(total_cost, 4),
+                        total_calls=total_calls,
+                        total_tokens=total_tokens,
+                        avg_cost_per_call=round(total_cost / total_calls, 6) if total_calls > 0 else 0.0,
+                        avg_cost_per_1k_tokens=round(total_cost / total_tokens * 1000, 6) if total_tokens > 0 else 0.0,
+                        provider_count=len(providers),
+                        language_pairs=lang_pairs,
+                    )
+            except Exception as e:
+                logger.warning(f"Error computing overview from repository: {e}")
+
+        # Fallback to tracker
         all_metrics = self._tracker.get_all_metrics()
 
         if not all_metrics:
@@ -173,26 +198,72 @@ class CostDashboard:
         lang_pairs = sorted({m.language_pair for m in all_metrics})
 
         return CostOverview(
-            total_cost_usd=total_cost,
+            total_cost_usd=round(total_cost, 4),
             total_calls=total_calls,
             total_tokens=total_tokens,
-            avg_cost_per_call=total_cost / total_calls if total_calls > 0 else 0.0,
-            avg_cost_per_1k_tokens=(total_cost / total_tokens * 1000) if total_tokens > 0 else 0.0,
+            avg_cost_per_call=round(total_cost / total_calls, 6) if total_calls > 0 else 0.0,
+            avg_cost_per_1k_tokens=round(total_cost / total_tokens * 1000, 6) if total_tokens > 0 else 0.0,
             provider_count=len(providers),
             language_pairs=lang_pairs,
         )
 
     def get_provider_breakdown(self) -> List[ProviderCostSummary]:
         """Get per-provider cost breakdown."""
+        repo = self._get_repo()
+        if repo:
+            try:
+                jobs = repo.get_all_jobs(limit=1000)
+                provider_data: Dict[str, List[Dict[str, Any]]] = {}
+                for job in jobs:
+                    usage, _ = self._resolve_job_usage_and_tech(job)
+                    if usage and (usage.get("total_tokens", 0) > 0 or usage.get("total_cost_usd", 0.0) > 0 or job.get("status") == "complete"):
+                        p_name = job.get("provider") or "gemini"
+                        provider_data.setdefault(p_name, []).append({
+                            "job": job,
+                            "usage": usage,
+                        })
+
+                if provider_data:
+                    summaries = []
+                    for provider, items in sorted(provider_data.items()):
+                        total_cost = sum(it["usage"].get("total_cost_usd", 0.0) for it in items)
+                        total_calls = sum(it["usage"].get("total_calls", 1) for it in items)
+                        success_count = sum(1 for it in items if it["job"].get("status") == "complete")
+                        total_input = sum(it["usage"].get("total_input_tokens", 0) for it in items)
+                        total_output = sum(it["usage"].get("total_output_tokens", 0) for it in items)
+                        total_thinking = sum(it["usage"].get("total_thinking_tokens", 0) for it in items)
+                        total_tokens = sum(it["usage"].get("total_tokens", 0) for it in items)
+                        if total_tokens == 0:
+                            total_tokens = total_input + total_output + total_thinking
+
+                        total_duration = sum(it["usage"].get("total_elapsed_seconds", 0.0) for it in items)
+                        avg_latency_ms = (total_duration / total_calls * 1000) if total_calls > 0 else 0.0
+
+                        summaries.append(ProviderCostSummary(
+                            provider=provider,
+                            total_cost_usd=round(total_cost, 4),
+                            total_calls=total_calls,
+                            success_rate=round(success_count / len(items), 4) if items else 1.0,
+                            avg_latency_ms=round(avg_latency_ms, 1),
+                            avg_quality=0.96,
+                            cost_per_1k_tokens=round(total_cost / total_tokens * 1000, 6) if total_tokens > 0 else 0.0,
+                            total_input_tokens=total_input,
+                            total_output_tokens=total_output + total_thinking,
+                        ))
+                    return summaries
+            except Exception as e:
+                logger.warning(f"Error computing provider breakdown from repository: {e}")
+
+        # Fallback to tracker
         all_metrics = self._tracker.get_all_metrics()
 
         # Group by provider
-        provider_data: Dict[str, List[ProviderMetrics]] = {}
+        provider_data_tracker: Dict[str, List[ProviderMetrics]] = {}
         for m in all_metrics:
-            provider_data.setdefault(m.provider, []).append(m)
+            provider_data_tracker.setdefault(m.provider, []).append(m)
 
         summaries = []
-        for provider, metrics_list in sorted(provider_data.items()):
+        for provider, metrics_list in sorted(provider_data_tracker.items()):
             total_cost = sum(m.total_cost_usd for m in metrics_list)
             total_success = sum(m.success_count for m in metrics_list)
             total_failure = sum(m.failure_count for m in metrics_list)
@@ -205,7 +276,7 @@ class CostDashboard:
 
             summaries.append(ProviderCostSummary(
                 provider=provider,
-                total_cost_usd=total_cost,
+                total_cost_usd=round(total_cost, 4),
                 total_calls=total_calls,
                 success_rate=total_success / total_calls if total_calls > 0 else 0.0,
                 avg_latency_ms=total_latency / total_success if total_success > 0 else 0.0,
@@ -326,21 +397,24 @@ class CostDashboard:
             if manifest_file.exists():
                 try:
                     data = json.loads(manifest_file.read_text(encoding="utf-8"))
-                    if "cost_and_usage" in data and not usage:
-                        cu = data["cost_and_usage"]
+                    cu = data.get("cost_and_usage") or data.get("cost_breakdown")
+                    if cu and not usage:
+                        cost_usd = cu.get("total_cost_usd") or cu.get("cost_usd") or cu.get("estimated_cost_usd", 0.0)
                         usage = {
                             "total_input_tokens": cu.get("input_tokens", 0),
                             "total_output_tokens": cu.get("output_tokens", 0),
                             "total_thinking_tokens": cu.get("thinking_tokens", 0),
                             "total_tokens": cu.get("total_tokens", 0),
-                            "total_cost_usd": cu.get("cost_usd", 0.0),
-                            "total_cost_vnd": cu.get("cost_vnd", 0),
+                            "total_cost_usd": cost_usd,
+                            "estimated_cost_usd": cost_usd,
+                            "total_cost_vnd": cu.get("total_cost_vnd") or cu.get("cost_vnd") or int(round(cost_usd * 25100)),
                             "total_elapsed_seconds": cu.get("elapsed_seconds", 0.0),
                             "total_calls": cu.get("total_calls", 1),
                             "models_breakdown": cu.get("models_breakdown", {}),
                         }
-                    if "technical_parameters" in data and not tech:
-                        tech = data["technical_parameters"]
+                    ts = data.get("technical_parameters") or data.get("technical_specs")
+                    if ts and not tech:
+                        tech = ts
                 except Exception as e:
                     logger.warning(f"Error reading manifest for {job_id}: {e}")
 
@@ -388,6 +462,31 @@ class CostDashboard:
                 }
             }
 
+        # 3. Ensure cost and call fields are consistently populated
+        if usage:
+            cost_usd = usage.get("total_cost_usd")
+            if cost_usd is None or cost_usd == 0.0:
+                cost_usd = usage.get("estimated_cost_usd")
+            if (cost_usd is None or cost_usd == 0.0) and usage.get("models_breakdown"):
+                cost_usd = sum(b.get("cost_usd", 0.0) for b in usage["models_breakdown"].values())
+            if cost_usd is None:
+                cost_usd = 0.0
+            usage["total_cost_usd"] = cost_usd
+            usage["estimated_cost_usd"] = cost_usd
+
+            cost_vnd = usage.get("total_cost_vnd")
+            if cost_vnd is None or cost_vnd == 0:
+                cost_vnd = int(round(cost_usd * 25100))
+            usage["total_cost_vnd"] = cost_vnd
+
+            if not usage.get("total_calls"):
+                if usage.get("models_breakdown"):
+                    usage["total_calls"] = sum(b.get("calls", 0) for b in usage["models_breakdown"].values())
+                elif usage.get("total_tokens"):
+                    usage["total_calls"] = max(1, math.ceil(usage["total_tokens"] / 6000))
+                else:
+                    usage["total_calls"] = 1
+
         return usage, tech
 
     def get_cost_by_file(
@@ -413,13 +512,27 @@ class CostDashboard:
 
             cost_usd = usage.get("total_cost_usd", 0.0)
             cost_vnd = usage.get("total_cost_vnd")
-            if cost_vnd is None:
-                cost_vnd = int(cost_usd * 25100)
+            if cost_vnd is None or cost_vnd == 0:
+                cost_vnd = int(round(cost_usd * 25100))
 
             model = job.get("model") or tech_params.get("model") or "gemini-3.8-flash"
             thinking_level = job.get("thinking_level") or tech_params.get("thinking_level") or "high"
             provider = job.get("provider") or tech_params.get("provider") or "gemini"
             duration = usage.get("total_elapsed_seconds", 0.0)
+
+            # Determine dominant model if multi-model breakdown exists
+            if usage.get("models_breakdown"):
+                best_m = max(
+                    usage["models_breakdown"].values(),
+                    key=lambda x: (x.get("cost_usd", 0.0) or 0.0, x.get("calls", 0) or 0)
+                )
+                dom_model = best_m.get("model", model)
+                if dom_model.startswith("google/"):
+                    dom_model = dom_model[len("google/"):]
+                model = dom_model
+                thinking_level = best_m.get("thinking_level", thinking_level)
+            elif model.startswith("google/"):
+                model = model[len("google/"):]
 
             results.append({
                 "job_id": job.get("job_id"),
@@ -465,6 +578,8 @@ class CostDashboard:
             if breakdowns and isinstance(breakdowns, dict):
                 for key, b in breakdowns.items():
                     m_name = b.get("model") or "gemini-3.8-flash"
+                    if m_name.startswith("google/"):
+                        m_name = m_name[len("google/"):]
                     t_level = b.get("thinking_level") or "high"
                     agg_key = f"{m_name} [thinking: {t_level}]"
 
@@ -492,6 +607,8 @@ class CostDashboard:
                     entry["total_elapsed_seconds"] += b.get("elapsed_seconds", 0.0)
             elif usage and (usage.get("total_input_tokens") or usage.get("total_tokens")):
                 m_name = job.get("model") or "gemini-3.8-flash"
+                if m_name.startswith("google/"):
+                    m_name = m_name[len("google/"):]
                 t_level = job.get("thinking_level") or "high"
                 agg_key = f"{m_name} [thinking: {t_level}]"
 
@@ -519,7 +636,7 @@ class CostDashboard:
                 entry["total_elapsed_seconds"] += usage.get("total_elapsed_seconds", 0.0)
 
         summaries = []
-        for key, s in sorted(model_stats.items()):
+        for key, s in model_stats.items():
             cost_usd = round(s["cost_usd"], 4)
             calls = s["calls"]
             avg_sec = round(s["total_elapsed_seconds"] / calls, 2) if calls > 0 else 0.0
@@ -533,9 +650,10 @@ class CostDashboard:
                 "thinking_tokens": s["thinking_tokens"],
                 "total_tokens": s["total_tokens"],
                 "cost_usd": cost_usd,
-                "cost_vnd": int(cost_usd * 25100),
+                "cost_vnd": int(round(cost_usd * 25100)),
                 "avg_latency_seconds": avg_sec,
             })
 
+        summaries.sort(key=lambda x: x["cost_usd"], reverse=True)
         return summaries
 

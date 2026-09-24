@@ -318,6 +318,7 @@ class UnifiedLLMClient:
         api_key: Optional[str] = None,
         thinking_level: Optional[str] = None,
         model: Optional[str] = None,
+        fallback_approval_callback: Optional[Any] = None,
     ):
         """
         Initialize the unified client.
@@ -327,10 +328,12 @@ class UnifiedLLMClient:
             api_key: User-provided API key (overrides environment variable)
             thinking_level: Thinking level for reasoning models (e.g. 'high', 'medium', 'low', 'off')
             model: Model name override for the preferred provider (optional)
+            fallback_approval_callback: Optional async callback when fallback model is needed
         """
         self.preferred_provider = preferred_provider or os.environ.get("PROVIDER")
         self._user_api_key = api_key  # User-provided key
         self.thinking_level = thinking_level or os.environ.get("GEMINI_THINKING_LEVEL", "high")
+        self.fallback_approval_callback = fallback_approval_callback
         self._clients: Dict[str, Any] = {}
         self._provider_status: Dict[str, ProviderHealth] = {}
         self._current_provider: Optional[str] = None
@@ -472,16 +475,17 @@ class UnifiedLLMClient:
         )
 
     @staticmethod
-    def _backoff_delay(attempt: int, base: float = 2.0, cap: float = 60.0) -> float:
-        """Exponential backoff with full jitter (seconds).
+    def _backoff_delay(attempt: int, base: float = 2.0, cap: float = 60.0, min_delay: float = 1.5) -> float:
+        """Exponential backoff with jitter and a minimum floor (seconds).
 
-        attempt is 0-indexed. delay = random(0, min(cap, base * 2**attempt)).
-        Full jitter avoids the thundering-herd retry storms that fixed
-        15/30/45s backoff caused under concurrent chunk translation.
+        attempt is 0-indexed. delay = random(floor, min(cap, base * 2**attempt)).
+        The minimum floor prevents sub-second retries from immediately re-hitting
+        rate limit windows, while jitter avoids thundering herds.
         """
         import random
         ceiling = min(cap, base * (2 ** attempt))
-        return round(random.uniform(0, ceiling), 3)
+        floor = min(ceiling, max(min_delay, base / 2))
+        return round(random.uniform(floor, ceiling), 3)
 
     async def _get_client(self, provider: str):
         """Get or create async client for a provider."""
@@ -785,40 +789,64 @@ class UnifiedLLMClient:
 
                 logger.error(f"❌ {self._current_provider} failed: {status.value} - {str(e)[:200]}")
 
-                # Rate limit: try fallback model for this provider or back off in place
+                # Rate limit: First prioritize current model with backoff retries.
+                # Only consider fallback if retries on current model are exhausted.
                 if status == ProviderStatus.RATE_LIMITED:
-                    fb_models = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("fallback_models", [])
                     curr_model = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("text_model")
-                    if curr_model:
-                        models_tried.add(curr_model)
-                    switched_model = False
-                    for fb_m in fb_models:
-                        if fb_m not in models_tried:
-                            models_tried.add(fb_m)
-                            logger.warning(
-                                f"🔄 {self._current_provider} rate-limited on {curr_model}; "
-                                f"switching to fallback model: {fb_m}"
-                            )
-                            self.PROVIDER_CONFIG[self._current_provider]["text_model"] = fb_m
-                            if has_vision and self.PROVIDER_CONFIG[self._current_provider].get("vision_model"):
-                                self.PROVIDER_CONFIG[self._current_provider]["vision_model"] = fb_m
-                            rate_limit_attempts = 0
-                            switched_model = True
-                            break
-                    if switched_model:
-                        continue
-
                     if rate_limit_attempts < max_rate_limit_retries:
                         delay = self._backoff_delay(rate_limit_attempts, backoff_base, backoff_cap)
                         rate_limit_attempts += 1
                         logger.warning(
-                            f"⏳ {self._current_provider} rate-limited; backing off "
+                            f"⏳ {self._current_provider} ({curr_model}) rate-limited (429); backing off "
                             f"{delay:.1f}s (attempt {rate_limit_attempts}/{max_rate_limit_retries})"
                         )
                         await asyncio.sleep(delay)
                         continue
-                    # Exhausted in-place retries: bench briefly and fail over.
-                    logger.warning(f"⚠️ {self._current_provider} still rate-limited; failing over")
+
+                    # Retries exhausted on current model
+                    logger.warning(
+                        f"⚠️ {self._current_provider} ({curr_model}) exhausted {max_rate_limit_retries} rate limit retries"
+                    )
+                    fb_models = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("fallback_models", [])
+                    if curr_model:
+                        models_tried.add(curr_model)
+
+                    candidate_model = None
+                    for fb_m in fb_models:
+                        if fb_m not in models_tried:
+                            candidate_model = fb_m
+                            break
+
+                    if candidate_model:
+                        approved_model = candidate_model
+                        if self.fallback_approval_callback:
+                            decision = await self.fallback_approval_callback(
+                                current_provider=self._current_provider,
+                                current_model=curr_model,
+                                candidate_model=candidate_model,
+                                reason="rate_limited_exhausted",
+                            )
+                            if decision == "RETRY_PRIMARY":
+                                rate_limit_attempts = 0
+                                await asyncio.sleep(backoff_base)
+                                continue
+                            elif decision:
+                                approved_model = decision
+                            else:
+                                raise RuntimeError(f"Chuyển sang model dự phòng ({candidate_model}) bị từ chối bởi người dùng.")
+
+                        models_tried.add(approved_model)
+                        logger.warning(
+                            f"🔄 {self._current_provider} switching to fallback model: {approved_model}"
+                        )
+                        self.PROVIDER_CONFIG[self._current_provider]["text_model"] = approved_model
+                        if has_vision and self.PROVIDER_CONFIG[self._current_provider].get("vision_model"):
+                            self.PROVIDER_CONFIG[self._current_provider]["vision_model"] = approved_model
+                        rate_limit_attempts = 0
+                        continue
+
+                    # Exhausted in-place retries and no fallback models: bench briefly and fail over.
+                    logger.warning(f"⚠️ {self._current_provider} still rate-limited; failing over to next provider")
                     self._bench_provider(self._current_provider)
                     rate_limit_attempts = 0
                     status = ProviderStatus.ERROR  # force the fail-over path below

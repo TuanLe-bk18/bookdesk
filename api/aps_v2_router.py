@@ -18,6 +18,7 @@ from .aps_v2_models import (
     HealthResponseV2,
     ErrorResponseV2,
     JobStatusV2,
+    FallbackDecisionRequest,
 )
 from .aps_v2_service import get_v2_service
 from .rate_limiter import limiter, rate_limit_config
@@ -834,6 +835,39 @@ async def cancel_job(job_id: str):
         )
 
     return service.get_job_response(job)
+
+
+@router.post(
+    "/jobs/{job_id}/fallback-decision",
+    response_model=JobResponseV2,
+    responses={404: {"model": ErrorResponseV2}, 400: {"model": ErrorResponseV2}},
+    summary="Submit user decision on fallback model approval",
+)
+async def handle_fallback_decision(
+    job_id: str,
+    decision: FallbackDecisionRequest,
+):
+    """
+    Approve, retry, or cancel a job awaiting fallback model approval.
+    """
+    service = get_v2_service()
+    job = service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+
+    success = await service.submit_fallback_decision(
+        job_id=job_id,
+        action=decision.action,
+        model=decision.model,
+    )
+    if not success:
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot submit fallback decision: job is not awaiting approval",
+        )
+
+    updated_job = service.get_job(job_id)
+    return service.get_job_response(updated_job)
 
 
 # ==================== PROFILE ENDPOINTS ====================

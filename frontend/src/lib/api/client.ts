@@ -135,6 +135,8 @@ function mapV2Status(status: string): TranslationJob["status"] {
       return "completed";
     case "cancelled":
       return "cancelled";
+    case "waiting_approval":
+      return "waiting_approval";
     default:
       return status as TranslationJob["status"];
   }
@@ -153,6 +155,7 @@ function mapV2Job(data: Record<string, unknown>): TranslationJob {
     updated_at: (data.completed_at as string) || (data.created_at as string) || "",
     progress: (data.progress as number) || 0,
     error: (data.error as string) || undefined,
+    pending_fallback: (data.pending_fallback as any) || undefined,
     _outputPaths: outputPaths,
     _outputErrors: (data.output_errors as Record<string, string>) || undefined,
     _qualityScore: data.quality_score as number | undefined,
@@ -261,6 +264,21 @@ export const jobs = {
 
   async restart(jobId: string): Promise<void> {
     await apiFetch(`/api/v2/jobs/${jobId}/restart`, { method: "POST" });
+  },
+
+  async submitFallbackDecision(
+    jobId: string,
+    action: "approve" | "retry" | "cancel",
+    model?: string,
+  ): Promise<TranslationJob> {
+    const data = await apiFetch<Record<string, unknown>>(
+      `/api/v2/jobs/${jobId}/fallback-decision`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action, model }),
+      },
+    );
+    return mapV2Job(data);
   },
 
   getDownloadUrl(jobId: string, format: string): string {

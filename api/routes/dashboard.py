@@ -42,6 +42,12 @@ def get_dashboard() -> CostDashboard:
     global _tracker, _dashboard, _repo
     if _dashboard is None:
         _tracker = ProviderStatsTracker(persist_path="data/provider_stats.json")
+        if _repo is None:
+            try:
+                from api.job_repository import get_job_repository
+                _repo = get_job_repository()
+            except Exception as e:
+                logger.warning(f"Could not load JobRepository: {e}")
         _dashboard = CostDashboard(_tracker, repo=_repo)
     elif _tracker:
         _tracker._load()

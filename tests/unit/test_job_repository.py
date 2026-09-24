@@ -98,3 +98,15 @@ class TestJobRepository:
 
         loaded = repo.get("test-001")
         assert loaded is not None
+
+    def test_save_with_document_dna(self, repo):
+        from core_v2.document_dna import DocumentDNA
+        job = _make_job("job-dna")
+        job["dna"] = DocumentDNA(title="Warmth of Other Suns", author="Isabel Wilkerson", word_count=200000)
+        repo.save(job)
+
+        loaded = repo.get("job-dna")
+        assert loaded is not None
+        assert loaded["dna"]["title"] == "Warmth of Other Suns"
+        assert loaded["dna"]["author"] == "Isabel Wilkerson"
+

@@ -5,6 +5,7 @@ Service layer connecting API to core_v2 UniversalPublisher.
 """
 
 import asyncio
+import json
 import logging
 import os
 import uuid
@@ -69,8 +70,21 @@ class LLMClientAdapter:
     fallback logic from ai_providers.unified_client.
     """
 
-    def __init__(self, provider: str = "openai", api_key: Optional[str] = None, thinking_level: Optional[str] = None, model: Optional[str] = None):
-        self._unified_client = UnifiedLLMClient(preferred_provider=provider, api_key=api_key, thinking_level=thinking_level, model=model)
+    def __init__(
+        self,
+        provider: str = "openai",
+        api_key: Optional[str] = None,
+        thinking_level: Optional[str] = None,
+        model: Optional[str] = None,
+        fallback_approval_callback: Optional[Any] = None,
+    ):
+        self._unified_client = UnifiedLLMClient(
+            preferred_provider=provider,
+            api_key=api_key,
+            thinking_level=thinking_level,
+            model=model,
+            fallback_approval_callback=fallback_approval_callback,
+        )
 
     async def chat(
         self,
@@ -194,6 +208,10 @@ class APSV2Service:
         # Database repository
         self._repo: JobRepository = get_job_repository()
 
+        # Approval events and decisions for fallback models
+        self._approval_events: Dict[str, asyncio.Event] = {}
+        self._approval_decisions: Dict[str, Dict[str, Any]] = {}
+
         # Load existing jobs from database
         self._load_jobs_from_db()
 
@@ -242,10 +260,11 @@ class APSV2Service:
         """Ensure publisher is initialized."""
         if self._publisher is None:
             self._llm_client = LLMClientAdapter(self.provider)
+            concurrency = int(os.environ.get("PUBLISHER_CONCURRENCY", "3"))
             self._publisher = UniversalPublisher(
                 llm_client=self._llm_client,
                 output_dir=self.output_dir,
-                concurrency=5,  # Parallel translation for faster processing
+                concurrency=concurrency,  # Tunable concurrency (default 3 for thinking models)
             )
 
     # ==================== JOB MANAGEMENT ====================
@@ -425,18 +444,24 @@ class APSV2Service:
                 logger.warning(f"[{job_id}] QAPR routing failed, using default: {exc}")
                 self._last_routing_decision = None
 
-        # If user provided API key, specific provider, thinking level or model, create a temporary client/publisher for this job
-        publisher = self._publisher
-        llm_client = self._llm_client
+        # Create a dedicated client and publisher for this job with fallback approval
+        async def _job_fallback_approval(current_provider: str, current_model: str, candidate_model: str, reason: str):
+            return await self._request_fallback_approval(job_id, current_provider, current_model, candidate_model, reason)
+
         effective_thinking = thinking_level or job.get("thinking_level") or os.environ.get("GEMINI_THINKING_LEVEL", "high")
-        if api_key or provider or effective_thinking or model:
-            logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}, thinking_level={effective_thinking}")
-            llm_client = LLMClientAdapter(use_provider, api_key=api_key, thinking_level=effective_thinking, model=model)
-            publisher = UniversalPublisher(
-                llm_client=llm_client,
-                output_dir=self.output_dir,
-                concurrency=5,
-            )
+        logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}, thinking_level={effective_thinking}")
+        llm_client = LLMClientAdapter(
+            use_provider,
+            api_key=api_key,
+            thinking_level=effective_thinking,
+            model=model,
+            fallback_approval_callback=_job_fallback_approval,
+        )
+        publisher = UniversalPublisher(
+            llm_client=llm_client,
+            output_dir=self.output_dir,
+            concurrency=int(os.environ.get("PUBLISHER_CONCURRENCY", "3")),
+        )
 
         # Reset usage stats at job start
         if llm_client:
@@ -735,7 +760,10 @@ class APSV2Service:
                     job.get("usage_stats"),
                     technical_params,
                 )
-                await run_blocking(self._repo.save, job)
+                try:
+                    await run_blocking(self._repo.save, job)
+                except Exception as save_err:
+                    logger.warning(f"[{job_id}] Non-fatal error saving final job state: {save_err}")
 
             # QAPR: record call outcome for future routing decisions
             try:
@@ -978,6 +1006,7 @@ class APSV2Service:
             elapsed_time_seconds=round(elapsed, 1),
             created_at=job["created_at"],
             completed_at=job.get("completed_at"),
+            pending_fallback=job.get("pending_fallback"),
         )
 
     def _cancel_local_task(self, job_id: str) -> None:
@@ -997,6 +1026,128 @@ class APSV2Service:
         if not job:
             return False
         await self._coordinator.request_cancel(job_id)
+        return True
+
+    async def _request_fallback_approval(
+        self,
+        job_id: str,
+        current_provider: str,
+        current_model: str,
+        candidate_model: str,
+        reason: str,
+    ) -> Optional[str]:
+        """Pause a job and wait for user approval to switch to a fallback model.
+
+        Supports concurrent chunks: If multiple chunks in the same job hit rate limits
+        at the same time, they share the same approval event rather than overwriting
+        each other. If the job was already approved to switch models, later chunks
+        adopt the new model immediately without prompting again.
+        """
+        job = self._jobs.get(job_id)
+        if not job:
+            return None
+
+        # If job was already approved to use another model by user, return it directly
+        active_model = job.get("model")
+        if active_model and active_model != current_model:
+            logger.info(
+                f"[{job_id}] Model already switched to {active_model}, adopting without new approval prompt"
+            )
+            return active_model
+
+        is_initiator = False
+        if job_id not in self._approval_events:
+            is_initiator = True
+            event = asyncio.Event()
+            self._approval_events[job_id] = event
+            self._approval_decisions.pop(job_id, None)
+
+            job["status"] = JobStatusV2.WAITING_APPROVAL
+            job["pending_fallback"] = {
+                "current_provider": current_provider,
+                "current_model": current_model,
+                "candidate_model": candidate_model,
+                "reason": reason,
+                "created_at": datetime.now().isoformat(),
+            }
+            job["current_stage"] = f"Cần duyệt chuyển sang model {candidate_model}"
+
+            # Persist so polling UI sees it immediately
+            try:
+                await run_blocking(self._repo.save, job)
+            except Exception as e:
+                logger.warning(f"[{job_id}] Error saving waiting_approval state: {e}")
+
+            logger.warning(
+                f"[{job_id}] Job paused awaiting user approval to switch from {current_model} to {candidate_model}"
+            )
+        else:
+            logger.info(f"[{job_id}] Sibling chunk joining existing fallback approval wait")
+            event = self._approval_events[job_id]
+
+        try:
+            # Wait up to 30 minutes for user decision
+            await asyncio.wait_for(event.wait(), timeout=1800.0)
+        except asyncio.TimeoutError:
+            logger.error(f"[{job_id}] Fallback approval timed out after 30 minutes")
+            if is_initiator:
+                self._approval_events.pop(job_id, None)
+                self._approval_decisions.pop(job_id, None)
+            return None
+
+        decision = self._approval_decisions.get(job_id, {})
+        action = decision.get("action")
+
+        # Cleanup in background once all sibling waiters have had an opportunity to read
+        if is_initiator:
+            async def _cleanup():
+                await asyncio.sleep(1.0)
+                self._approval_events.pop(job_id, None)
+                self._approval_decisions.pop(job_id, None)
+            asyncio.create_task(_cleanup())
+
+        if action == "retry":
+            return "RETRY_PRIMARY"
+        elif action == "approve":
+            chosen = decision.get("model") or candidate_model
+            return chosen
+        else:
+            return None
+
+    async def submit_fallback_decision(
+        self,
+        job_id: str,
+        action: str,
+        model: Optional[str] = None,
+    ) -> bool:
+        """Process user decision from UI: 'approve', 'retry', or 'cancel'."""
+        event = self._approval_events.get(job_id)
+        if not event:
+            return False
+
+        job = self._jobs.get(job_id)
+        chosen_model = model
+        if job:
+            pending = job.get("pending_fallback") or {}
+            chosen_model = model or pending.get("candidate_model") or job.get("model")
+            job["pending_fallback"] = None
+            if action == "approve":
+                job["status"] = JobStatusV2.TRANSLATING
+                job["model"] = chosen_model
+                job["current_stage"] = f"Tiếp tục dịch với {chosen_model}"
+            elif action == "retry":
+                job["status"] = JobStatusV2.TRANSLATING
+                job["current_stage"] = "Đang thử lại với model chính..."
+            elif action == "cancel":
+                job["status"] = JobStatusV2.CANCELLED
+                job["current_stage"] = "Đã hủy bởi người dùng"
+            try:
+                await run_blocking(self._repo.save, job)
+            except Exception as e:
+                logger.warning(f"[{job_id}] Error saving post-decision state: {e}")
+
+        self._approval_decisions[job_id] = {"action": action, "model": chosen_model}
+        event.set()
         return True
 
     async def restart_job(self, job_id: str) -> Optional[Dict]:

@@ -19,6 +19,7 @@ import {
   Share2,
   Brain,
   ExternalLink,
+  Check,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
@@ -26,7 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { QueryError } from "@/components/ui/query-error";
 import { API_BASE } from "@/lib/api/config";
-import { useJob, useCancelJob, useRestartJob } from "@/lib/api/hooks";
+import { useJob, useCancelJob, useRestartJob, useSubmitFallbackDecision } from "@/lib/api/hooks";
 import { jobs as jobsApi } from "@/lib/api/client";
 import { formatDate, statusVariant, formatCost, formatNumber } from "@/lib/utils";
 import { useLocale } from "@/lib/i18n";
@@ -74,6 +75,7 @@ export default function JobDetailPage({
   const { t } = useLocale();
   const cancelJob = useCancelJob();
   const restartJob = useRestartJob();
+  const submitFallbackDecision = useSubmitFallbackDecision();
 
   // Browser notification on job completion/failure
   const prevStatusRef = useRef<string | undefined>(undefined);
@@ -221,8 +223,112 @@ export default function JobDetailPage({
         </div>
       </div>
 
+      {/* Fallback Model Approval Alert / Modal */}
+      {job.status === "waiting_approval" && job.pending_fallback && (
+        <Card
+          className="border-2 shadow-md animate-in fade-in slide-in-from-top-2"
+          style={{
+            borderColor: "var(--color-notion-yellow, #e9a23b)",
+            background: "rgba(233, 162, 59, 0.08)",
+          }}
+        >
+          <CardContent className="p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div
+                className="p-2 rounded-full shrink-0"
+                style={{
+                  background: "rgba(233, 162, 59, 0.2)",
+                  color: "var(--color-notion-yellow, #d97706)",
+                }}
+              >
+                <AlertTriangle className="w-5 h-5" strokeWidth={2} />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold" style={{ color: "var(--fg-primary)" }}>
+                  ⚠️ Yêu cầu phê duyệt: Model chính bị giới hạn tần suất (Rate Limit 429)
+                </h3>
+                <p className="text-xs" style={{ color: "var(--fg-secondary)" }}>
+                  Model chính <strong>{job.pending_fallback.current_model}</strong> đã thử lại tối đa 4 lần nhưng API tạm thời quá tải. Quá trình dịch đang được tạm dừng để bảo vệ chi phí của bạn.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-md text-xs"
+              style={{
+                background: "var(--bg-primary)",
+                border: "1px solid var(--border-default)",
+              }}
+            >
+              <div>
+                <span className="block" style={{ color: "var(--fg-tertiary)" }}>Model đang dùng:</span>
+                <span className="font-semibold text-sm" style={{ color: "var(--color-notion-blue)" }}>
+                  {job.pending_fallback.current_model}
+                </span>
+                <span className="block mt-0.5" style={{ color: "var(--fg-tertiary)" }}>
+                  (Model ưu tiên • Chi phí thấp nhất)
+                </span>
+              </div>
+              <div>
+                <span className="block" style={{ color: "var(--fg-tertiary)" }}>Model đề xuất chuyển sang:</span>
+                <span className="font-semibold text-sm" style={{ color: "var(--color-notion-yellow, #d97706)" }}>
+                  {job.pending_fallback.candidate_model}
+                </span>
+                <span className="block mt-0.5" style={{ color: "var(--fg-tertiary)" }}>
+                  (Dự phòng • Giúp tiếp tục dịch ngay)
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => submitFallbackDecision.mutate({ jobId: id, action: "cancel" })}
+                disabled={submitFallbackDecision.isPending}
+                style={{ color: "var(--color-notion-red)" }}
+              >
+                <XCircle className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
+                Hủy dịch
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => submitFallbackDecision.mutate({ jobId: id, action: "retry" })}
+                disabled={submitFallbackDecision.isPending}
+                loading={submitFallbackDecision.isPending}
+              >
+                <RotateCcw className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
+                Thử lại với {job.pending_fallback.current_model}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  submitFallbackDecision.mutate({
+                    jobId: id,
+                    action: "approve",
+                    model: job.pending_fallback?.candidate_model,
+                  })
+                }
+                disabled={submitFallbackDecision.isPending}
+                loading={submitFallbackDecision.isPending}
+                style={{
+                  background: "var(--color-notion-yellow, #d97706)",
+                  borderColor: "var(--color-notion-yellow, #d97706)",
+                  color: "#ffffff",
+                }}
+              >
+                <Check className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
+                Chấp nhận chuyển sang {job.pending_fallback.candidate_model}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Progress */}
-      {(job.status === "processing" || job.status === "pending") && (
+      {(job.status === "processing" || job.status === "pending" || job.status === "waiting_approval") && (
         <Card className="px-5 py-4">
           <div className="flex items-center justify-between mb-2">
             <span

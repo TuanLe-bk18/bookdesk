@@ -5,9 +5,17 @@
 
 // ─── Core Translation ───
 
+export interface FallbackPendingInfo {
+  current_provider: string;
+  current_model: string;
+  candidate_model: string;
+  reason: string;
+  created_at: string;
+}
+
 export interface TranslationJob {
   id: string;
-  status: "pending" | "processing" | "completed" | "failed" | "cancelled";
+  status: "pending" | "processing" | "completed" | "failed" | "cancelled" | "waiting_approval";
   source_language: string;
   target_language: string;
   source_filename: string;
@@ -16,6 +24,7 @@ export interface TranslationJob {
   updated_at: string;
   progress: number;
   error?: string;
+  pending_fallback?: FallbackPendingInfo;
 
   // Quality Intelligence (Sprint 8-12)
   eqs?: EQSReport;

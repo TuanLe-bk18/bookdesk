@@ -46,9 +46,11 @@ export function statusVariant(
     string,
     "default" | "success" | "warning" | "error" | "info"
   > = {
+    complete: "success",
     completed: "success",
     processing: "info",
     pending: "warning",
+    waiting_approval: "warning",
     failed: "error",
     cancelled: "default",
   };

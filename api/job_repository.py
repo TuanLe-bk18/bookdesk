@@ -159,7 +159,20 @@ class JobRepository:
             output_formats = json.dumps(job.get("output_formats", []))
             output_paths = json.dumps(job.get("output_paths", {}))
             output_errors = json.dumps(job.get("output_errors", {}))
-            dna_json = json.dumps(job.get("dna")) if job.get("dna") else None
+            dna_obj = job.get("dna")
+            if hasattr(dna_obj, "to_json") and callable(dna_obj.to_json):
+                dna_json = dna_obj.to_json()
+            elif hasattr(dna_obj, "to_dict") and callable(dna_obj.to_dict):
+                dna_json = json.dumps(dna_obj.to_dict(), ensure_ascii=False)
+            elif isinstance(dna_obj, dict):
+                dna_json = json.dumps(dna_obj, ensure_ascii=False)
+            elif dna_obj:
+                try:
+                    dna_json = json.dumps(dna_obj, ensure_ascii=False)
+                except Exception:
+                    dna_json = None
+            else:
+                dna_json = None
             usage_stats_json = json.dumps(job.get("usage_stats")) if job.get("usage_stats") else "{}"
             technical_params_json = json.dumps(job.get("technical_params")) if job.get("technical_params") else "{}"
 
