@@ -811,7 +811,7 @@ class UnifiedLLMClient:
         providers_tried = []
         models_tried = set()
         last_error = None
-        max_rate_limit_retries = int(os.environ.get("PROVIDER_RATE_LIMIT_RETRIES", "6"))
+        max_rate_limit_retries = int(os.environ.get("PROVIDER_RATE_LIMIT_RETRIES", "4"))
         backoff_base = float(os.environ.get("PROVIDER_BACKOFF_BASE", "2.0"))
         backoff_cap = float(os.environ.get("PROVIDER_BACKOFF_CAP", "60.0"))
         rate_limit_attempts = 0
