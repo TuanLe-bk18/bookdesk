@@ -65,7 +65,7 @@ class TestColdStart:
     def test_cold_start_all_candidates(self):
         router = ProviderRouter()
         decision = router.select()
-        assert len(decision.candidates) == 3
+        assert {candidate["provider"] for candidate in decision.candidates} == set(KNOWN_PROVIDERS)
 
     def test_cold_start_best_quality(self):
         router = ProviderRouter(mode=RoutingMode.BEST_QUALITY)
