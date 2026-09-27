@@ -70,8 +70,8 @@ class TestColdStart:
     def test_cold_start_best_quality(self):
         router = ProviderRouter(mode=RoutingMode.BEST_QUALITY)
         decision = router.select()
-        # Top providers should be openai or anthropic (both high quality)
-        assert decision.provider in ("openai", "anthropic")
+        # Gemini has the highest declared cold-start quality.
+        assert decision.provider == "gemini"
 
     def test_cold_start_cheapest(self):
         router = ProviderRouter(mode=RoutingMode.CHEAPEST_GOOD_ENOUGH)
