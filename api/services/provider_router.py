@@ -345,8 +345,10 @@ class ProviderRouter:
         if cost_per_1k <= 0:
             return 1.0
         # Inverse scale: cheaper = higher score
-        # $0.001/1k → 0.95, $0.01/1k → 0.5, $0.02/1k → 0.33
-        return min(1.0, 0.01 / (cost_per_1k + 0.001))
+        # $0.001/1k → 0.91, $0.01/1k → 0.5, $0.02/1k → 0.33
+        # Keep low prices distinct; clamping the old scale erased all
+        # cost differences below $0.009/1k.
+        return 0.01 / (cost_per_1k + 0.01)
 
     @staticmethod
     def _normalise_latency(latency_ms: float) -> float:

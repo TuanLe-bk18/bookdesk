@@ -90,8 +90,12 @@ class TestColdStart:
     def test_cold_start_academic_boost(self):
         router = ProviderRouter(mode=RoutingMode.BEST_QUALITY)
         decision = router.select(document_type="academic")
-        # Anthropic has "academic" in strengths
-        assert decision.provider == "anthropic"
+        # Academic expertise raises the quality estimate for Anthropic,
+        # independently of which other providers are available.
+        candidates = {c["provider"]: c["quality"] for c in decision.candidates}
+        assert candidates["anthropic"] == pytest.approx(
+            COLD_START_DEFAULTS["anthropic"]["quality"] + 0.03
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +117,10 @@ class TestDataDrivenRouting:
         self._seed_tracker(tracker, "openai", "en→vi", quality=0.9, cost=0.01)
         self._seed_tracker(tracker, "anthropic", "en→vi", quality=0.7, cost=0.01)
 
-        router = ProviderRouter(stats_tracker=tracker, mode=RoutingMode.BEST_QUALITY)
+        router = ProviderRouter(
+            stats_tracker=tracker, mode=RoutingMode.BEST_QUALITY,
+            available_providers=["openai", "anthropic"],
+        )
         decision = router.select(language_pair="en→vi")
         assert decision.provider == "openai"
 
@@ -127,6 +134,7 @@ class TestDataDrivenRouting:
             stats_tracker=tracker,
             mode=RoutingMode.CHEAPEST_GOOD_ENOUGH,
             quality_threshold=0.6,
+            available_providers=["openai", "deepseek"],
         )
         decision = router.select(language_pair="en→vi")
         assert decision.provider == "deepseek"
@@ -140,6 +148,7 @@ class TestDataDrivenRouting:
             stats_tracker=tracker,
             mode=RoutingMode.CHEAPEST_GOOD_ENOUGH,
             quality_threshold=0.6,
+            available_providers=["openai", "deepseek"],
         )
         decision = router.select(language_pair="en→vi")
         # DeepSeek is below threshold, openai should be picked
@@ -152,7 +161,10 @@ class TestDataDrivenRouting:
         # Deepseek: decent quality, very cheap
         self._seed_tracker(tracker, "deepseek", "en→vi", quality=0.75, cost=0.0005)
 
-        router = ProviderRouter(stats_tracker=tracker, mode=RoutingMode.BALANCED)
+        router = ProviderRouter(
+            stats_tracker=tracker, mode=RoutingMode.BALANCED,
+            available_providers=["openai", "deepseek"],
+        )
         decision = router.select(language_pair="en→vi")
         # Balanced should consider both quality and cost
         assert decision.provider in ["openai", "deepseek"]
@@ -178,14 +190,17 @@ class TestDataDrivenRouting:
 class TestExclusion:
     def test_exclude_provider(self):
         router = ProviderRouter()
-        decision = router.select(exclude_providers=["openai", "anthropic"])
-        assert decision.provider == "deepseek"
+        excluded = {"openai", "anthropic"}
+        decision = router.select(exclude_providers=list(excluded))
+        remaining = set(KNOWN_PROVIDERS) - excluded
+        assert decision.provider in remaining
+        assert {c["provider"] for c in decision.candidates} == remaining
 
     def test_exclude_all_fallback(self):
         router = ProviderRouter()
-        decision = router.select(exclude_providers=["openai", "anthropic", "deepseek"])
-        # Should fallback gracefully
-        assert decision.provider == "openai"  # first in available_providers
+        decision = router.select(exclude_providers=list(KNOWN_PROVIDERS))
+        # Preserve the documented first-provider fallback when all are excluded.
+        assert decision.provider == router.available_providers[0]
         assert decision.score == 0.0
 
     def test_custom_available_providers(self):
@@ -216,6 +231,10 @@ class TestNormalisation:
     def test_normalise_cost_cheap(self):
         score = ProviderRouter._normalise_cost(0.0004)
         assert score > 0.8  # very cheap = high score
+
+    def test_low_prices_remain_distinct(self):
+        scores = [ProviderRouter._normalise_cost(cost) for cost in (0.0004, 0.003, 0.009)]
+        assert 1.0 > scores[0] > scores[1] > scores[2] > 0.0
 
     def test_normalise_cost_expensive(self):
         score = ProviderRouter._normalise_cost(0.02)
@@ -248,7 +267,7 @@ class TestExport:
         d = router.to_dict()
         assert d["mode"] == "balanced"
         assert d["quality_threshold"] == 0.6
-        assert len(d["available_providers"]) == 3
+        assert d["available_providers"] == KNOWN_PROVIDERS
         assert "stats" in d
 
 
@@ -264,4 +283,4 @@ class TestConstants:
             assert "cost_per_1k" in COLD_START_DEFAULTS[p]
 
     def test_known_providers(self):
-        assert KNOWN_PROVIDERS == ["openai", "anthropic", "deepseek"]
+        assert KNOWN_PROVIDERS == ["gemini", "openai", "anthropic", "deepseek"]

@@ -67,7 +67,7 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run unit tests with coverage
-        run: pytest tests/unit/ -x -q --tb=short --no-cov
+        run: pytest tests/unit/ -q --tb=short --no-cov
         env:
           DATABASE_BACKEND: sqlite
           OPENAI_API_KEY: test-key
