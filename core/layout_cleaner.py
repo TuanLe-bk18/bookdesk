@@ -8,7 +8,7 @@ Cleans up document layout issues from multi-column PDFs.
 
 PRIORITY: Clear structure > Perfect visual fidelity
 
-Author: AI Translator Pro Team
+Author: BookDesk Team
 Version: 1.0.0
 """
 

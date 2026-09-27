@@ -1,5 +1,5 @@
 """
-Configuration module for AI Translator Pro.
+Configuration module for BookDesk.
 """
 from .constants import *
 from .logging_config import setup_logger, get_logger, logger

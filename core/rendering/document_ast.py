@@ -176,6 +176,7 @@ class InlineRun:
     bold: bool = False
     italic: bool = False
     code: bool = False
+    strike: bool = False
 
 
 @dataclass
@@ -591,7 +592,9 @@ def create_book_stylesheet() -> StyleSheet:
 
         # Blockquote - Indented on both sides
         blockquote=ParagraphStyle(
-            font=FontStyle(family="Georgia", size_pt=10.5, italic=True),
+            # In fiction, a quoted document can alternate roman and italic
+            # text. Emphasis comes from source runs, not the whole container.
+            font=FontStyle(family="Georgia", size_pt=10.5),
             spacing=SpacingStyle(
                 line_spacing=1.2,
                 left_indent_pt=36.0,    # ~0.5" left indent

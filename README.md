@@ -5,7 +5,7 @@
   <img src="https://img.shields.io/badge/license-MIT-orange.svg" alt="License">
 </p>
 
-<h1 align="center">AI Publisher Pro</h1>
+<h1 align="center">BookDesk</h1>
 <h3 align="center">All-in-one AI Publishing Platform</h3>
 
 <p align="center">
@@ -14,7 +14,7 @@
 
 ---
 
-## What is AI Publisher Pro?
+## What is BookDesk?
 
 An open-source, self-hosted platform that combines AI-powered document translation, book generation, screenplay production, and enterprise translation management. Built with FastAPI + Next.js 16, integrating 4 AI providers with automatic failover.
 
@@ -80,8 +80,8 @@ An open-source, self-hosted platform that combines AI-powered document translati
 
 ```bash
 # Clone
-git clone https://github.com/nclamvn/dich-tai-lieu.git
-cd dich-tai-lieu
+git clone https://github.com/TuanLe-bk18/bookdesk.git bookdesk
+cd bookdesk
 
 # Backend
 python -m venv venv
@@ -148,7 +148,7 @@ GOOGLE_API_KEY=...
 ### Key Directories
 
 ```
-ai-publisher-pro/
+bookdesk/
 ├── api/                    # FastAPI routers & services (65 files)
 ├── core/                   # Business logic (77 modules)
 │   ├── smart_extraction/   # PDF routing (text/vision/OCR)

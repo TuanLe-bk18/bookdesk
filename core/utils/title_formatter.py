@@ -11,7 +11,7 @@ Examples:
 - "Translate document.pdf" → "Document"
 - "1984_george_orwell.pdf" → "1984 - George Orwell"
 
-Author: AI Publisher Pro
+Author: BookDesk
 """
 
 import re

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Stress Test File Generator for AI Translator Pro
+Stress Test File Generator for BookDesk
 
 Generates 6 test files designed to stress-test the translation pipeline:
 1. large_100_pages.txt      - Scale test (100+ pages, 20 chapters)
@@ -14,7 +14,7 @@ Generates 6 test files designed to stress-test the translation pipeline:
 Usage:
     python generate_test_files.py
 
-Author: AI Translator Pro Test Suite
+Author: BookDesk Test Suite
 """
 
 import random
@@ -663,7 +663,7 @@ def generate_checkpoint_killer():
 def main():
     print("=" * 60)
     print("STRESS TEST FILE GENERATOR")
-    print("AI Translator Pro - Test Suite")
+    print("BookDesk - Test Suite")
     print("=" * 60)
     print()
 

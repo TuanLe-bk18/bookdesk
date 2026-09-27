@@ -362,7 +362,7 @@ class BookBlueprint:
     """
     title: str
     subtitle: Optional[str] = None
-    author: str = "AI Publisher Pro"
+    author: str = "BookDesk"
     genre: str = "non-fiction"
     language: str = "en"
 

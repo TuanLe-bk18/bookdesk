@@ -1,13 +1,13 @@
 #!/bin/bash
 # =============================================================================
-# AI Publisher Pro — Deployment Script v1.0
+# BookDesk — Deployment Script v1.0
 # Usage: bash deploy.sh
 # =============================================================================
 
 set -euo pipefail
 
 echo "═══════════════════════════════════════════════════"
-echo "  AI Publisher Pro — Deployment Script v1.0"
+echo "  BookDesk — Deployment Script v1.0"
 echo "═══════════════════════════════════════════════════"
 
 # ─── PRE-CHECKS ──────────────────────────────────────
@@ -136,7 +136,7 @@ fi
 # ─── DONE ─────────────────────────────────────────────
 echo ""
 echo "═══════════════════════════════════════════════════"
-echo "  AI Publisher Pro is running!"
+echo "  BookDesk is running!"
 echo ""
 echo "  Backend API:  http://localhost:${BACKEND_PORT}"
 echo "  Frontend UI:  http://localhost:${FRONTEND_PORT}"

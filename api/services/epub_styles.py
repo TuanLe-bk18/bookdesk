@@ -22,7 +22,7 @@ from __future__ import annotations
 
 EPUB_CSS = """\
 /* ═══════════════════════════════════════
-   AI Publisher Pro — EPUB 3.0 Stylesheet
+   BookDesk — EPUB 3.0 Stylesheet
    ═══════════════════════════════════════ */
 
 /* ─── Base Typography ─── */

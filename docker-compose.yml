@@ -1,5 +1,5 @@
 # =============================================================================
-# AI Publisher Pro — Docker Compose (Production)
+# BookDesk — Docker Compose (Production)
 # Usage: docker compose up -d
 # =============================================================================
 
@@ -9,7 +9,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: aipub-backend
+    container_name: bookdesk-backend
     restart: unless-stopped
     ports:
       - "${BACKEND_PORT:-8000}:8000"
@@ -34,7 +34,7 @@ services:
       dockerfile: Dockerfile
       args:
         NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8000}"
-    container_name: aipub-frontend
+    container_name: bookdesk-frontend
     restart: unless-stopped
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
@@ -47,7 +47,7 @@ services:
   # --- Redis (optional — enable with: docker compose --profile cache up -d) ---
   redis:
     image: redis:7-alpine
-    container_name: aipub-redis
+    container_name: bookdesk-redis
     restart: unless-stopped
     ports:
       - "${REDIS_PORT:-6379}:6379"
@@ -65,7 +65,7 @@ services:
   # --- Nginx reverse proxy (optional — enable with: docker compose --profile ssl up -d) ---
   nginx:
     image: nginx:alpine
-    container_name: aipub-nginx
+    container_name: bookdesk-nginx
     restart: unless-stopped
     ports:
       - "80:80"

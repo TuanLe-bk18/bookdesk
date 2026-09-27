@@ -1,12 +1,12 @@
 #!/bin/bash
 
 # ============================================================================
-# Process Cleanup Script - AI Translator Pro
+# Process Cleanup Script - BookDesk
 # Mục đích: Dọn dẹp tất cả orphaned processes và reset system về trạng thái sạch
 # ============================================================================
 
 echo "=========================================================================="
-echo "  AI TRANSLATOR PRO - PROCESS CLEANUP SCRIPT"
+echo "  BOOKDESK - PROCESS CLEANUP SCRIPT"
 echo "=========================================================================="
 echo ""
 echo "⚠️  Script này sẽ KILL tất cả processes liên quan đến translator project"

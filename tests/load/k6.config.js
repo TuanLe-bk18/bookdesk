@@ -1,6 +1,6 @@
 /**
  * k6 Load Testing Configuration
- * AI Publisher Pro - Performance Testing
+ * BookDesk - Performance Testing
  *
  * Install k6: brew install k6 (macOS) or download from https://k6.io
  * Run: k6 run tests/load/basic.js

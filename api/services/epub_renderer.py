@@ -100,7 +100,7 @@ class EpubRenderer:
         title: str = "Untitled",
         author: str = "",
         language: str = "en",
-        publisher: str = "AI Publisher Pro",
+        publisher: str = "BookDesk",
         description: str = "",
         cover_image_path: Optional[str] = None,
         chapter_split: bool = True,
@@ -124,7 +124,7 @@ class EpubRenderer:
         book = epub.EpubBook()
 
         # --- Metadata ---
-        book.set_identifier(f"aipub-{abs(hash(title)) % 10**8:08d}")
+        book.set_identifier(f"bookdesk-{abs(hash(title)) % 10**8:08d}")
         book.set_title(title)
         book.set_language(epub_styles.get_lang_code(language))
 

@@ -140,8 +140,12 @@ class TermLedger:
         if not entries:
             return ""
         lines = ["TERMINOLOGY — use these EXACT target translations consistently:"]
+        if any(e.provenance == "book_observation" for e in entries):
+            lines = ["TERMINOLOGY — approved glossary takes precedence; book observations are proposals, "
+                     "use them only when consistent with the source and approved scene decisions:"]
         for entry in entries:
-            lines.append(f"- {entry.source} → {entry.target}")
+            suffix = " [proposed, not approved]" if entry.provenance == "book_observation" else ""
+            lines.append(f"- {entry.source} → {entry.target}{suffix}")
         return "\n".join(lines)
 
     def fingerprint(self) -> str:

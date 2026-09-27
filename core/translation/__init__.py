@@ -1,5 +1,5 @@
 """
-Translation Engine Module for AI Publisher Pro
+Translation Engine Module for BookDesk
 Supports multiple translation backends with automatic fallback
 """
 

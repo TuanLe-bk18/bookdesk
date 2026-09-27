@@ -1,6 +1,6 @@
 """
 Provider API Routes
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 
 Add these routes to your existing FastAPI app.
 """

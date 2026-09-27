@@ -1,6 +1,6 @@
-# Developer Guide - AI Translator Pro
+# Developer Guide - BookDesk
 
-This guide covers architecture, code organization, and development practices for the AI Translator Pro project.
+This guide covers architecture, code organization, and development practices for the BookDesk project.
 
 ## Table of Contents
 

@@ -1,6 +1,6 @@
 """
 Claude AI Provider - Anthropic
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 """
 
 import base64

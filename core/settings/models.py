@@ -13,7 +13,7 @@ from typing import Optional
 @dataclass
 class GeneralSettings:
     """General application settings."""
-    app_name: str = "AI Publisher Pro"
+    app_name: str = "BookDesk"
     source_lang: str = "en"
     target_lang: str = "vi"
     quality_mode: str = "quality"  # fast | balanced | quality

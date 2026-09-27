@@ -64,7 +64,7 @@ async def create_book(
             genre=request.genre.value,
             audience=request.audience or "",
             subtitle=request.subtitle or "",
-            author_name=request.author_name or "AI Publisher Pro",
+            author_name=request.author_name or "BookDesk",
             language=request.language,
             output_formats=[fmt.value for fmt in request.output_formats],
             words_per_page=request.words_per_page,

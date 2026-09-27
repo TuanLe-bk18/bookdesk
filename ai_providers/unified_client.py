@@ -1,6 +1,6 @@
 """
 Unified LLM Client with Auto-Fallback
-AI Publisher Pro
+BookDesk
 
 Features:
 - Auto-fallback: If one provider fails, automatically switches to another
@@ -73,18 +73,31 @@ class UsageStats:
         "google/gemini-2.5-flash": (0.15, 0.60),
         "gemini-3.5-flash-lite": (0.075, 0.30),
         "google/gemini-3.5-flash-lite": (0.075, 0.30),
-        "gemini-3.8-flash": (0.75, 3.75),
-        "google/gemini-3.8-flash": (0.75, 3.75),
+        "gemini-3.8-flash": (1.50, 7.50),
+        "google/gemini-3.8-flash": (1.50, 7.50),
         "gemini-3.1-pro-preview": (2.00, 12.00),
         "google/gemini-3.1-pro-preview": (2.00, 12.00),
-        "gemini-3.7-flash": (0.75, 3.75),
-        "google/gemini-3.7-flash": (0.75, 3.75),
+        "gemini-3.7-flash": (1.50, 7.50),
+        "google/gemini-3.7-flash": (1.50, 7.50),
     }
 
     @property
     def cost_usd(self) -> float:
         """Estimate cost in USD including reasoning/thinking tokens"""
-        rates = self.COST_RATES.get(self.model, (0.75, 3.75))
+        model_key = self.model or ""
+        if model_key.startswith("models/"):
+            model_key = model_key[len("models/"):]
+        rates = self.COST_RATES.get(model_key)
+        if not rates and model_key.startswith("google/"):
+            rates = self.COST_RATES.get(model_key[len("google/"):])
+        if not rates:
+            for k, v in self.COST_RATES.items():
+                if k in model_key or (model_key and model_key in k):
+                    rates = v
+                    break
+        if not rates:
+            rates = (1.50, 7.50)
+
         billed_output = max(self.output_tokens + self.thinking_tokens, self.total_tokens - self.input_tokens)
         input_cost = (self.input_tokens / 1_000_000) * rates[0]
         output_cost = (billed_output / 1_000_000) * rates[1]
@@ -115,6 +128,14 @@ class CumulativeStats:
     total_calls: int = 0
     calls_by_provider: Dict[str, int] = field(default_factory=dict)
     models_breakdown: Dict[str, Dict] = field(default_factory=dict)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """Dict compatibility fallback for legacy callers."""
+        return self.to_dict().get(key, default)
+
+    def __getitem__(self, key: str) -> Any:
+        """Dict compatibility fallback for legacy callers."""
+        return self.to_dict()[key]
 
     def add(self, stats: UsageStats):
         """Add stats from a single call"""
@@ -157,7 +178,7 @@ class CumulativeStats:
         if self.models_breakdown:
             return round(sum(m["cost_usd"] for m in self.models_breakdown.values()), 4)
         target_model = model or "gemini-3.8-flash"
-        rates = UsageStats.COST_RATES.get(target_model, (0.75, 3.75))
+        rates = UsageStats.COST_RATES.get(target_model, (1.50, 7.50))
         # Non-input tokens (visible output + thinking tokens) are billed at output rate by Google Cloud
         billed_output_tokens = max(self.total_output_tokens + self.total_thinking_tokens, self.total_tokens - self.total_input_tokens)
         input_cost = (self.total_input_tokens / 1_000_000) * rates[0]
@@ -165,6 +186,7 @@ class CumulativeStats:
         return round(input_cost + output_cost, 4)
 
     def to_dict(self) -> Dict:
+        est_cost = self.estimate_cost()
         return {
             "total_input_tokens": self.total_input_tokens,
             "total_output_tokens": self.total_output_tokens,
@@ -174,7 +196,9 @@ class CumulativeStats:
             "total_calls": self.total_calls,
             "calls_by_provider": self.calls_by_provider,
             "models_breakdown": self.models_breakdown,
-            "estimated_cost_usd": self.estimate_cost(),
+            "estimated_cost_usd": est_cost,
+            "total_cost_usd": est_cost,
+            "total_cost_vnd": int(round(est_cost * 26086)),
         }
 
 
@@ -366,6 +390,23 @@ class UnifiedLLMClient:
         # Usage tracking
         self._cumulative_stats = CumulativeStats()
         self._job_start_time: Optional[float] = None
+
+    @staticmethod
+    def resolve_text_provider(provider=None, model=None, default="openai"):
+        """Resolve explicit model selection consistently in preflight and jobs."""
+        inferred = None
+        for prefix, candidate in (("gemini-", "gemini"), ("claude-", "anthropic"),
+                                  ("gpt-", "openai"), ("deepseek-", "deepseek")):
+            if model and model.lower().startswith(prefix):
+                inferred = candidate
+                break
+        explicit = provider if provider and provider != "auto" else None
+        if explicit and inferred and explicit != inferred:
+            raise ValueError("Selected model does not belong to selected provider")
+        resolved = explicit or inferred or default
+        if resolved not in UnifiedLLMClient.PROVIDER_CONFIG:
+            raise ValueError("Unsupported translation provider")
+        return resolved
 
     @classmethod
     def _build_provider_config(cls) -> Dict[str, Dict[str, Any]]:
@@ -965,6 +1006,11 @@ class UnifiedLLMClient:
                 thinking_level="",
             )
             self._cumulative_stats.add(usage)
+            logger.info(
+                f"🔢 [{provider}/{model}] Tokens: input={usage.input_tokens:,}, "
+                f"output={usage.output_tokens:,}, thinking={usage.thinking_tokens:,}, "
+                f"total={usage.total_tokens:,} | Cost: ${usage.cost_usd:.6f} ({elapsed:.2f}s)"
+            )
 
             stop_reason = getattr(response, "stop_reason", None)
             truncated = stop_reason == "max_tokens"
@@ -1005,7 +1051,10 @@ class UnifiedLLMClient:
                 "messages": converted_messages,
                 "max_tokens": max_tokens,
             }
-            if temperature is not None:
+            sampling_supported = not (
+                provider == "gemini" and model.rsplit("/", 1)[-1].startswith(("gemini-3.8-", "gemini-3.7-"))
+            )
+            if temperature is not None and sampling_supported:
                 call_kwargs["temperature"] = temperature
             if response_format and not has_vision:
                 call_kwargs["response_format"] = response_format
@@ -1048,6 +1097,11 @@ class UnifiedLLMClient:
                 thinking_level=str(active_thinking_level) if provider == "gemini" else "",
             )
             self._cumulative_stats.add(usage)
+            logger.info(
+                f"🔢 [{provider}/{model}] Tokens: input={usage.input_tokens:,}, "
+                f"output={usage.output_tokens:,}, thinking={usage.thinking_tokens:,}, "
+                f"total={usage.total_tokens:,} | Cost: ${usage.cost_usd:.6f} ({elapsed:.2f}s)"
+            )
 
             finish_reason = None
             try:

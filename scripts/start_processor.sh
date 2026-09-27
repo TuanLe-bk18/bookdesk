@@ -1,14 +1,14 @@
 #!/bin/bash
 
 # ============================================================================
-# Batch Processor Startup Script - AI Translator Pro
+# Batch Processor Startup Script - BookDesk
 # Mục đích: Start batch processor với proper configuration và monitoring
 # ============================================================================
 
 cd "$(dirname "$0")/.." || exit 1
 
 echo "=========================================================================="
-echo "  AI TRANSLATOR PRO - BATCH PROCESSOR"
+echo "  BOOKDESK - BATCH PROCESSOR"
 echo "=========================================================================="
 echo ""
 

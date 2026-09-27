@@ -5,7 +5,7 @@ from typing import Optional
 
 
 class GeneralSettingsSchema(BaseModel):
-    app_name: str = "AI Publisher Pro"
+    app_name: str = "BookDesk"
     source_lang: str = "en"
     target_lang: str = "vi"
     quality_mode: str = "quality"

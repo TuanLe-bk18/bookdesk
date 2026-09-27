@@ -6,7 +6,7 @@
 
 ## Dự án
 
-**AI Publisher Pro** (repo `nclamvn/dich-tai-lieu`) — nền tảng dịch & xuất bản
+**BookDesk** — nền tảng dịch & xuất bản
 tài liệu, tiếng Việt là first-class. FastAPI backend + Next.js 16 frontend.
 Version hiện hành: **3.3.1** (`api/main.py`).
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 """
-Error Tracking System for AI Translator Pro
+Error Tracking System for BookDesk
 
 SQLite-based error tracking with categorization, deduplication, and reporting.
 """

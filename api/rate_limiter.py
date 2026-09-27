@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Rate Limiting Module for AI Publisher Pro API
+Rate Limiting Module for BookDesk API
 
 Provides configurable rate limiting with:
 - Per-endpoint limits

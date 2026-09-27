@@ -1,4 +1,4 @@
-# 🔗 Test Links - AI Translator Pro
+# 🔗 Test Links - BookDesk
 
 Server đang chạy tại: **http://localhost:8000**
 

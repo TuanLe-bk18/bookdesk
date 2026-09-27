@@ -193,7 +193,7 @@ core/pdf_renderer_v2/
 
 ```bash
 # Run all tests
-cd /path/to/dich-tai-lieu
+cd /path/to/bookdesk
 python -m pytest core/pdf_renderer_v2/tests/ -v
 
 # Quick test
@@ -225,4 +225,4 @@ await converter.convert_to_pdf_v2(
 
 ## License
 
-MIT - AI Publisher Pro
+MIT - BookDesk

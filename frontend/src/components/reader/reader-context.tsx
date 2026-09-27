@@ -29,6 +29,7 @@ interface ReaderContextValue extends ReaderSettings {
 
 const ReaderContext = createContext<ReaderContextValue | null>(null);
 
+// Persisted key retained across the BookDesk rename.
 const STORAGE_KEY = "aipub-reader-settings";
 
 const DEFAULTS: ReaderSettings = {

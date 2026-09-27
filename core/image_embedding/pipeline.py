@@ -1,5 +1,5 @@
 """
-Image Embedding Pipeline - AI Publisher Pro
+Image Embedding Pipeline - BookDesk
 
 Integrates image extraction and embedding with the translation pipeline.
 Provides a complete workflow for handling images in document translation.

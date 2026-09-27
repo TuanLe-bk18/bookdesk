@@ -1,5 +1,5 @@
 """
-E2E Test Suite for AI Publisher Pro
+E2E Test Suite for BookDesk
 
 Tests cover:
 - API endpoints

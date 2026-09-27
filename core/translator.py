@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Core Translation Engine for AI Translator Pro.
+Core Translation Engine for BookDesk.
 
 This module provides the main translation functionality, including:
 - Single chunk translation with LLM providers (OpenAI, Anthropic)

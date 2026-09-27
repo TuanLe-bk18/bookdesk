@@ -70,6 +70,7 @@ function ReaderInner({ content, downloadUrl }: ReaderLayoutProps) {
 
   // Save/restore reading position
   useEffect(() => {
+    // Keep the persisted reader-position key stable across the BookDesk rename.
     const key = `aipub-reader-pos-${content.job_id}`;
     try {
       const saved = localStorage.getItem(key);
@@ -85,6 +86,7 @@ function ReaderInner({ content, downloadUrl }: ReaderLayoutProps) {
   }, [content.job_id, totalChapters]);
 
   useEffect(() => {
+    // Keep the persisted reader-position key stable across the BookDesk rename.
     const key = `aipub-reader-pos-${content.job_id}`;
     try {
       localStorage.setItem(key, JSON.stringify({ chapter: currentChapter }));

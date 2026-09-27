@@ -455,7 +455,7 @@ export const translations = {
       backendUrl: "Backend API URL",
       backendUrlHint: "Set via NEXT_PUBLIC_API_URL environment variable",
       version: "Version",
-      versionInfo: "AI Publisher Pro v2.0 \u2013 15 Sprints, 19 Service Modules",
+      versionInfo: "BookDesk v2.0 \u2013 15 Sprints, 19 Service Modules",
     },
     reader: {
       preparingDoc: "Preparing document...",
@@ -1013,7 +1013,7 @@ export const translations = {
       backendUrl: "\u0110\u1ECBa ch\u1EC9 API backend",
       backendUrlHint: "C\u00E0i qua bi\u1EBFn m\u00F4i tr\u01B0\u1EDDng NEXT_PUBLIC_API_URL",
       version: "Phi\u00EAn b\u1EA3n",
-      versionInfo: "AI Publisher Pro v2.0 \u2013 15 Sprint, 19 Module d\u1ECBch v\u1EE5",
+      versionInfo: "BookDesk v2.0 \u2013 15 Sprint, 19 Module d\u1ECBch v\u1EE5",
     },
     reader: {
       preparingDoc: "\u0110ang chu\u1EA9n b\u1ECB t\u00E0i li\u1EC7u...",

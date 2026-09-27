@@ -289,7 +289,7 @@ class PresentationDocxExporter(DocxExporterBase):
         HOTFIX C5: Remove boilerplate footer and metadata.
 
         Removes:
-        - "AI Translator Pro | Page N" footer
+        - "BookDesk | Page N" footer
         - Any watermarks
         - Demo/draft markers
         """

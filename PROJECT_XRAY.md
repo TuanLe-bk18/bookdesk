@@ -1,4 +1,4 @@
-# PROJECT X-RAY — AI Publisher Pro
+# PROJECT X-RAY — BookDesk
 
 > Chụp cắt lớp toàn dự án theo X-Ray Protocol (Vibecode Kit). Cập nhật
 > **2026-08-23**, tại v3.3.1, sau khi Option A hoàn tất (AST là renderer duy
@@ -7,7 +7,7 @@
 
 ## 1. Overview
 
-**AI Publisher Pro** (`nclamvn/dich-tai-lieu`) — nền tảng dịch & xuất bản tài
+**BookDesk** — nền tảng dịch & xuất bản tài
 liệu AI, tiếng Việt first-class, 55+ ngôn ngữ. Người dùng upload tài liệu
 (PDF/DOCX/TXT/MD/EPUB/SRT), hệ thống đọc (text-extract thông minh hoặc Claude
 Vision), dịch theo ngữ cảnh (glossary + translation memory + cache), rồi xuất
@@ -25,7 +25,7 @@ dịch còn: Book Writer (v1/v2), Screenplay Studio, Book-to-Cinema, OCR, Editor
 ## 2. Quick Start
 
 ```bash
-git clone https://github.com/nclamvn/dich-tai-lieu && cd dich-tai-lieu
+git clone https://github.com/TuanLe-bk18/bookdesk bookdesk && cd bookdesk
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env          # điền ít nhất 1 provider API key

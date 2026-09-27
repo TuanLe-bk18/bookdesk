@@ -107,8 +107,11 @@ def test_force_refresh_bypasses_cache_get_and_store():
     cache = FakeCache()
     pub = _make_publisher(client, cache=cache)
 
-    key = pub._chunk_cache_key("Hello", "en", "vi", "essay")
+    asyncio.run(pub._translate_chunk(_Chunk("Hello"), _DNA(), _Profile(),
+                                    "en", "vi", profile_id="essay"))
+    key = next(iter(cache.store))
     cache.store[key] = "CACHED-RESULT"
+    client.calls.clear()
 
     # Default path: cache hit short-circuits the LLM (behavior unchanged).
     out = asyncio.run(pub._translate_chunk(_Chunk("Hello"), _DNA(), _Profile(),
@@ -223,7 +226,9 @@ def test_adopted_repair_overwrites_cache():
     translated = [""]  # suspect
 
     # Pre-seed the cache key with a bad value the repair should replace.
-    key = pub._chunk_cache_key("Bello", "en", "vi", "essay")
+    asyncio.run(pub._translate_chunk(chunks[0], _DNA(), orch.PROFILES["essay"],
+                                    "en", "vi", profile_id="essay"))
+    key = next(iter(cache.store))
     cache.store[key] = "BAD-CACHED"
 
     repaired, count = asyncio.run(pub._repair_suspect_chunks(

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to AI Publisher Pro will be documented in this file.
+All notable changes to BookDesk will be documented in this file.
 
 ## [Unreleased] — Ẩn danh nốt fixture còn sót (sẵn sàng public)
 
@@ -447,8 +447,8 @@ Transform novels and stories into professional screenplays with AI-powered video
 
 ### From scratch
 ```bash
-git clone https://github.com/nclamvn/dich-tai-lieu.git
-cd dich-tai-lieu
+git clone https://github.com/TuanLe-bk18/bookdesk.git
+cd bookdesk
 pip install -r requirements.txt
 cp .env.example .env
 # Add your API keys to .env
@@ -459,5 +459,4 @@ uvicorn api.main:app --port 3001
 
 ## Support
 
-- 📝 [Issues](https://github.com/nclamvn/dich-tai-lieu/issues)
-- 💬 [Discussions](https://github.com/nclamvn/dich-tai-lieu/discussions)
+- 📝 [Issues](https://github.com/TuanLe-bk18/bookdesk/issues)

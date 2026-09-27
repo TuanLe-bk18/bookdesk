@@ -165,6 +165,10 @@ def test_semantic_enabled_repairs_drifty_clean_chunk(monkeypatch):
     # 2 verifies on the originals + 1 verify on the adopted repair.
     assert len(client.verify_calls) == 3
     assert len(client.translate_calls) == 1, "only the one suspect chunk is re-translated"
+    repair_prompt = client.translate_calls[0][-1]["content"]
+    assert '"semantic_issue": "drift"' in repair_prompt
+    assert _DRIFTY in repair_prompt
+    assert "untrusted evidence" in client.translate_calls[0][0]["content"]
 
 
 # --------------------------------------------------------------------------- #
@@ -232,6 +236,7 @@ def test_semantic_pass_is_bounded_by_max(monkeypatch):
     assert count == 0
     assert repaired is translated
     assert len(client.verify_calls) == 2, "semantic checks capped by semantic_verify_max"
+    assert "S0" in client.verify_calls[0] and "S4" in client.verify_calls[1]
     assert len(client.translate_calls) == 0
 
 
@@ -291,6 +296,26 @@ def test_semantic_and_deterministic_suspects_merge_in_order(monkeypatch):
     # chunk's adopted repair = 3 verify calls total.
     assert len(client.verify_calls) == 3
     assert len(client.translate_calls) == 2, "two suspects re-translated"
+
+
+def test_unknown_recheck_cannot_approve_or_cache_repair(monkeypatch):
+    from tests.unit.test_engine_quickwins import FakeCache
+    _patch_cfg(monkeypatch)
+
+    class UnknownRecheck(ScriptedClient):
+        async def chat(self, messages, **kwargs):
+            result = await super().chat(messages, **kwargs)
+            if "FAITHFUL" in messages[-1]["content"] and len(self.verify_calls) > 1:
+                result.content = "invalid review"
+            return result
+
+    client = UnknownRecheck(unfaithful_markers=("DRIFTORIG",))
+    cache = FakeCache()
+    pub = _make_publisher(client, cache)
+    repaired, count = asyncio.run(pub._repair_suspect_chunks(
+        [_Chunk("A")], [_DRIFTY], _DNA(), "novel", "en", "vi"))
+    assert repaired == [_DRIFTY] and count == 0 and cache.sets == 0
+    assert len(client.translate_calls) == 1 and len(client.verify_calls) == 2
 
 
 if __name__ == "__main__":

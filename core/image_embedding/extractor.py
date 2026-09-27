@@ -1,5 +1,5 @@
 """
-Image Extractor - AI Publisher Pro
+Image Extractor - BookDesk
 
 Extract images from PDF documents using PyMuPDF (fitz).
 Supports PNG, JPEG, and other common formats.

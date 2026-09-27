@@ -1,5 +1,5 @@
 # =============================================================================
-# AI Publisher Pro - Development Docker Compose
+# BookDesk - Development Docker Compose
 # Lightweight setup for local development
 # =============================================================================
 
@@ -13,7 +13,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    container_name: ai-publisher-dev
+    container_name: bookdesk-dev
     ports:
       - "3001:3001"
     environment:
@@ -43,7 +43,7 @@ services:
   # ==========================================================================
   redis:
     image: redis:7-alpine
-    container_name: ai-publisher-redis-dev
+    container_name: bookdesk-redis-dev
     ports:
       - "6379:6379"
     networks:

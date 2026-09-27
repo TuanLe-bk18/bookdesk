@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ai-publisher-pro
+    name: bookdesk
     runtime: python
     region: singapore
     plan: starter

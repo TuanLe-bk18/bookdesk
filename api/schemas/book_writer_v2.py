@@ -39,7 +39,7 @@ class BookCreateRequest(BaseModel):
     genre: BookGenre = Field(BookGenre.NON_FICTION)
     audience: Optional[str] = Field(None, max_length=500)
 
-    author_name: Optional[str] = Field("AI Publisher Pro")
+    author_name: Optional[str] = Field("BookDesk")
     language: str = Field("en")
 
     output_formats: List[OutputFormat] = Field(

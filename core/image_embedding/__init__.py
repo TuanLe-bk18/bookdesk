@@ -1,5 +1,5 @@
 """
-Image Embedding Module - AI Publisher Pro
+Image Embedding Module - BookDesk
 
 Extract images from PDFs and embed them into DOCX/PDF outputs.
 

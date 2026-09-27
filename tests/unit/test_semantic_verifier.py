@@ -43,7 +43,7 @@ class _FakeClient:
 
 
 class _RaisingClient:
-    """Raises on ``chat`` to exercise the fail-open path."""
+    """Raises on ``chat`` to exercise the unverified path."""
 
     def __init__(self):
         self.calls = 0
@@ -100,21 +100,21 @@ def test_verify_chunk_unfaithful_minor_gated_by_min_severity():
 
 
 # --------------------------------------------------------------------------- #
-# verify_chunk(): fail-open paths (never raise, default to faithful)
+# verify_chunk(): failure paths (never raise, remain unverified)
 # --------------------------------------------------------------------------- #
-def test_verify_chunk_malformed_content_fails_open():
+def test_verify_chunk_malformed_content_is_unverified():
     client = _FakeClient("not json at all, sorry")
     verdict = asyncio.run(verify_chunk("source", "bản dịch", "en", "vi", client))
-    assert verdict.faithful is True
+    assert verdict.faithful is None
     assert verdict.severity == "none"
     assert verdict.issue == ""
 
 
-def test_verify_chunk_client_raises_fails_open():
+def test_verify_chunk_client_raises_is_unverified():
     client = _RaisingClient()
     # Must NOT propagate the RuntimeError.
     verdict = asyncio.run(verify_chunk("source", "bản dịch", "en", "vi", client))
-    assert verdict.faithful is True
+    assert verdict.faithful is None
     assert verdict.severity == "none"
     assert client.calls == 1  # the call was attempted
 
@@ -141,7 +141,7 @@ def test_verify_chunk_parses_json_code_fences():
 def test_verify_chunk_empty_source_skips_client():
     client = _FakeClient('{"faithful": false, "severity": "major", "issue": "x"}')
     verdict = asyncio.run(verify_chunk("", "bản dịch", "en", "vi", client))
-    assert verdict.faithful is True
+    assert verdict.faithful is None
     assert verdict.severity == "none"
     # Nothing to verify -> the client must not be called.
     assert len(client.calls) == 0
@@ -150,7 +150,7 @@ def test_verify_chunk_empty_source_skips_client():
 def test_verify_chunk_whitespace_translated_skips_client():
     client = _FakeClient('{"faithful": false, "severity": "major", "issue": "x"}')
     verdict = asyncio.run(verify_chunk("real source", "   \n\t ", "en", "vi", client))
-    assert verdict.faithful is True
+    assert verdict.faithful is None
     assert len(client.calls) == 0
 
 
@@ -176,15 +176,15 @@ def test_parse_verdict_coerces_string_booleans():
     assert _parse_verdict('{"faithful": "true", "severity": "none"}').faithful is True
 
 
-def test_parse_verdict_missing_faithful_defaults_true():
-    # No 'faithful' key -> fail open to faithful=True.
+def test_parse_verdict_missing_faithful_is_unverified():
+    # Missing judgment is not evidence of faithfulness.
     verdict = _parse_verdict('{"severity": "major", "issue": "x"}')
-    assert verdict.faithful is True
+    assert verdict.faithful is None
 
 
-def test_parse_verdict_unknown_severity_clamped_to_minor():
+def test_parse_verdict_unknown_severity_is_unverified():
     verdict = _parse_verdict('{"faithful": false, "severity": "catastrophic"}')
-    assert verdict.severity == "minor"
+    assert verdict.status == "unverified"
 
 
 def test_parse_verdict_missing_severity_defaults_none():
@@ -198,10 +198,10 @@ def test_parse_verdict_non_string_issue_becomes_empty():
     assert verdict.issue == ""
 
 
-def test_parse_verdict_malformed_fails_open():
+def test_parse_verdict_malformed_is_unverified():
     for bad in ("", "not json", "[1, 2, 3]", "{oops", "null"):
         verdict = _parse_verdict(bad)
-        assert verdict.faithful is True
+        assert verdict.faithful is None
         assert verdict.severity == "none"
         assert verdict.issue == ""
 
@@ -251,7 +251,7 @@ def test_is_unfaithful_unknown_min_severity_is_conservative():
 # --------------------------------------------------------------------------- #
 def test_semantic_verdict_defaults():
     v = SemanticVerdict()
-    assert v.faithful is True
+    assert v.faithful is None
     assert v.severity == "none"
     assert v.issue == ""
 

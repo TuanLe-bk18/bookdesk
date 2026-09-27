@@ -1,5 +1,5 @@
 """
-E2E API Tests for AI Publisher Pro
+E2E API Tests for BookDesk
 
 Tests API endpoints for:
 - Health check

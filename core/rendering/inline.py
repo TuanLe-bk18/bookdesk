@@ -19,6 +19,7 @@ from core.rendering.document_ast import InlineRun
 # asterisk forms need no guard.
 _MD_INLINE = re.compile(
     r"(?P<code>`+)(?P<code_text>.+?)(?P=code)"
+    r"|~~(?P<strike>.+?)~~"
     r"|\*\*\*(?P<bi_a>.+?)\*\*\*"
     r"|\*\*(?P<b_a>.+?)\*\*"
     r"|\*(?P<i_a>.+?)\*"
@@ -45,6 +46,11 @@ def parse_inline(text: str) -> Optional[List[InlineRun]]:
             runs.append(InlineRun(text=text[pos:m.start()]))
         if m.group("code") is not None:
             runs.append(InlineRun(text=m.group("code_text"), code=True))
+        elif m.group("strike") is not None:
+            inner = parse_inline(m.group("strike")) or [InlineRun(text=m.group("strike"))]
+            for run in inner:
+                run.strike = True
+            runs.extend(inner)
         elif m.group("bi_a") is not None:
             runs.append(InlineRun(text=m.group("bi_a"), bold=True, italic=True))
         elif m.group("b_a") is not None:

@@ -8,7 +8,7 @@ Preserves mathematical formulas during translation process.
 
 PRIORITY: Translation quality (correctness) > Layout preservation
 
-Author: AI Translator Pro Team
+Author: BookDesk Team
 Version: 1.0.0
 """
 

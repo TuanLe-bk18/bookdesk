@@ -15,7 +15,7 @@ Generates professional ebook-quality documents matching major publishers:
 
 Reference: Dan Brown's commercial ebook layout
 
-Author: AI Publisher Pro
+Author: BookDesk
 Version: 1.0.0
 """
 

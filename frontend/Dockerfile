@@ -1,5 +1,5 @@
 # =============================================================================
-# AI Publisher Pro — Production Frontend Dockerfile
+# BookDesk — Production Frontend Dockerfile
 # Next.js 16 standalone build
 # =============================================================================
 
@@ -31,7 +31,7 @@ RUN addgroup --system --gid 1001 nodejs \
 # Copy build output
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public ./public 2>/dev/null || true
+COPY --from=builder /app/public ./public
 
 USER nextjs
 

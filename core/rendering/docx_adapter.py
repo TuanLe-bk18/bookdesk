@@ -409,6 +409,8 @@ def _emit_runs(p, runs, font_style=None, force_bold: bool = False) -> None:
             run.font.bold = True
         if span.italic:
             run.font.italic = True
+        if span.strike:
+            run.font.strike = True
         if span.code:
             run.font.name = _CODE_FONT
 

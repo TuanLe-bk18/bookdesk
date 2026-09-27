@@ -1,6 +1,6 @@
 """
 AI Providers Package
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 
 Supports:
 - Anthropic Claude (claude-sonnet-4, claude-3.5-sonnet, etc.)

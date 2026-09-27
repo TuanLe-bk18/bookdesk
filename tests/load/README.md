@@ -1,6 +1,6 @@
 # Load Testing with k6
 
-This directory contains load testing scripts for AI Publisher Pro using [k6](https://k6.io/).
+This directory contains load testing scripts for BookDesk using [k6](https://k6.io/).
 
 ## Installation
 

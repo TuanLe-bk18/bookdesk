@@ -1,6 +1,6 @@
 """
 Google Gemini Provider
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 """
 
 import base64

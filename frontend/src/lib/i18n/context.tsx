@@ -17,6 +17,7 @@ interface LocaleContextValue {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
+// Persisted key retained across the BookDesk rename.
 const STORAGE_KEY = "aipub-locale";
 
 // Vietnamese-first product: vi is the default; a stored choice always wins.

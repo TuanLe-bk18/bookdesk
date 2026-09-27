@@ -1,6 +1,6 @@
 """
 DeepSeek AI Provider
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 
 DeepSeek uses OpenAI-compatible API format.
 """

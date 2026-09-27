@@ -1,4 +1,4 @@
-# 🤝 Contributing to AI Publisher Pro
+# 🤝 Contributing to BookDesk
 
 Cảm ơn bạn đã quan tâm đến việc đóng góp cho dự án! Dưới đây là hướng dẫn để bạn có thể contribute.
 
@@ -10,7 +10,7 @@ Cảm ơn bạn đã quan tâm đến việc đóng góp cho dự án! Dưới �
 
 ## 🐛 Báo lỗi (Bug Reports)
 
-1. Kiểm tra [Issues](https://github.com/nclamvn/dich-tai-lieu/issues) xem bug đã được báo chưa
+1. Kiểm tra [Issues](https://github.com/TuanLe-bk18/bookdesk/issues) xem bug đã được báo chưa
 2. Nếu chưa, tạo issue mới với template:
 
 ```markdown
@@ -37,7 +37,7 @@ Nếu có thể, thêm screenshots.
 
 ## 💡 Đề xuất tính năng (Feature Requests)
 
-1. Kiểm tra [Issues](https://github.com/nclamvn/dich-tai-lieu/issues) xem đã có ai đề xuất chưa
+1. Kiểm tra [Issues](https://github.com/TuanLe-bk18/bookdesk/issues) xem đã có ai đề xuất chưa
 2. Tạo issue với label `enhancement`
 3. Mô tả rõ:
    - Vấn đề bạn muốn giải quyết
@@ -52,8 +52,8 @@ Nếu có thể, thêm screenshots.
 # Fork repo trên GitHub
 
 # Clone fork của bạn
-git clone https://github.com/YOUR_USERNAME/dich-tai-lieu.git
-cd dich-tai-lieu
+git clone https://github.com/YOUR_USERNAME/bookdesk.git bookdesk
+cd bookdesk
 
 # Tạo virtual environment
 python -m venv venv
@@ -127,7 +127,7 @@ Types:
 ## 📁 Project Structure
 
 ```
-dich-tai-lieu/
+bookdesk/
 ├── api/              # FastAPI routers + services
 ├── core/             # Core subsystems (rendering, ocr, tm, glossary, …)
 │   ├── smart_extraction/   # Document analysis & extraction routing
@@ -170,8 +170,7 @@ Python 3.11+ required.
 
 ## ❓ Questions?
 
-- Tạo [Discussion](https://github.com/nclamvn/dich-tai-lieu/discussions)
-- Hoặc comment trong Issue/PR
+- Đặt câu hỏi qua [Issues](https://github.com/TuanLe-bk18/bookdesk/issues) hoặc comment trong PR
 
 ---
 

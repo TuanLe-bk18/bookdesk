@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# AI Publisher Pro — Update Script
+# BookDesk — Update Script
 # Pulls latest code, rebuilds, and restarts
 # Usage: bash update.sh
 # =============================================================================
@@ -8,7 +8,7 @@
 set -euo pipefail
 
 echo "═══════════════════════════════════════════════════"
-echo "  AI Publisher Pro — Update"
+echo "  BookDesk — Update"
 echo "═══════════════════════════════════════════════════"
 echo ""
 

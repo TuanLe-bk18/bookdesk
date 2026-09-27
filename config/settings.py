@@ -127,6 +127,10 @@ class Settings(BaseSettings):
     # gist. Default OFF => no extra API calls; deterministic context stands.
     translation_context_summary_enabled: bool = False
 
+    # EN->VI novel quality pipeline: source-backed book context and one bilingual
+    # copyedit per chunk. Additional model calls occur only when a new job runs.
+    literary_quality_enabled: bool = True
+
     # ---- Chunking: hard per-chunk token budget (structure-preserving) ----
     # No emitted semantic chunk exceeds this estimate_tokens count; oversized
     # chunks are split at the finest content-preserving boundary available.

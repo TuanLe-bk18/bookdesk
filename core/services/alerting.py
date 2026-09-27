@@ -47,6 +47,7 @@ def send_alert(
         "severity": severity,
         "message": message,
         "context": context or {},
+        # Stable integration identifier retained across the BookDesk rename.
         "service": "ai-publisher-pro",
     }
 

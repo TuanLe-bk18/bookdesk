@@ -39,8 +39,8 @@ def remove_watermarks(text):
     """
     Loại bỏ watermark và artifacts từ công cụ dịch
     """
-    # Loại bỏ "AI Translator Pro | Page X"
-    text = re.sub(r'AI Translator Pro \| Page \d+', '', text)
+    # Loại bỏ watermark BookDesk và watermark cũ "AI Translator Pro | Page X"
+    text = re.sub(r'(?:BookDesk|AI Translator Pro) \| Page \d+', '', text)
     
     # Loại bỏ "--- PAGE X ---"
     text = re.sub(r'--- PAGE \d+ ---', '', text)

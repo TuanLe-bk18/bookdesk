@@ -19,7 +19,7 @@ class TestQualityLevel:
     """QualityLevel enum values."""
 
     def test_all_levels(self):
-        expected = {"excellent", "good", "acceptable", "needs_revision", "poor"}
+        expected = {"excellent", "good", "acceptable", "needs_revision", "poor", "unverified"}
         actual = {ql.value for ql in QualityLevel}
         assert expected == actual
 
@@ -151,8 +151,8 @@ class TestAggregateResults:
     def test_empty_results(self):
         v = self._make_verifier()
         result = v._aggregate_results([], 0, 10)
-        assert result.overall_quality == QualityLevel.ACCEPTABLE
-        assert result.score == 0.5
+        assert result.overall_quality == QualityLevel.UNVERIFIED
+        assert result.score is None
 
     def test_excellent_scores(self):
         v = self._make_verifier()
@@ -264,4 +264,5 @@ class TestVerifyAsync:
         )
         # Should still return a result, not raise
         assert isinstance(result, VerificationResult)
-        assert result.score > 0
+        assert result.score is None
+        assert result.overall_quality == QualityLevel.UNVERIFIED

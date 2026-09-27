@@ -18,6 +18,7 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+// Persisted key retained across the BookDesk rename.
 const STORAGE_KEY = "aipub-theme";
 
 function getInitialTheme(): Theme {

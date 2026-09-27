@@ -1,5 +1,5 @@
 """
-DOCX Image Embedder - AI Publisher Pro
+DOCX Image Embedder - BookDesk
 
 Embed images into DOCX documents using python-docx.
 Supports auto-sizing, captions, and inline positioning.

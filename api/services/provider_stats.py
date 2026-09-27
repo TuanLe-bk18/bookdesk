@@ -43,6 +43,7 @@ class ProviderMetrics:
     total_cost_usd: float = 0.0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
+    total_thinking_tokens: int = 0
 
     @property
     def total_calls(self) -> int:
@@ -68,7 +69,7 @@ class ProviderMetrics:
 
     @property
     def cost_per_1k_tokens(self) -> float:
-        total_tokens = self.total_input_tokens + self.total_output_tokens
+        total_tokens = self.total_input_tokens + self.total_output_tokens + self.total_thinking_tokens
         if total_tokens == 0:
             return 0.0
         return (self.total_cost_usd / total_tokens) * 1000
@@ -86,6 +87,9 @@ class ProviderMetrics:
             "cost_per_1k_tokens": round(self.cost_per_1k_tokens, 6),
             "total_cost_usd": round(self.total_cost_usd, 4),
             "total_calls": self.total_calls,
+            "total_input_tokens": self.total_input_tokens,
+            "total_output_tokens": self.total_output_tokens,
+            "total_thinking_tokens": self.total_thinking_tokens,
         }
 
 
@@ -102,6 +106,7 @@ class CallRecord:
     cost_usd: float = 0.0
     input_tokens: int = 0
     output_tokens: int = 0
+    thinking_tokens: int = 0
     model: str = ""
     timestamp: float = 0.0
     calls_count: int = 1
@@ -169,6 +174,7 @@ class ProviderStatsTracker:
                 m.total_cost_usd += call.cost_usd
                 m.total_input_tokens += call.input_tokens
                 m.total_output_tokens += call.output_tokens
+                m.total_thinking_tokens += call.thinking_tokens
             else:
                 m.failure_count += call.calls_count
 
@@ -206,6 +212,7 @@ class ProviderStatsTracker:
                     agg.total_cost_usd += m.total_cost_usd
                     agg.total_input_tokens += m.total_input_tokens
                     agg.total_output_tokens += m.total_output_tokens
+                    agg.total_thinking_tokens += m.total_thinking_tokens
             return agg
 
     def get_all_metrics(self) -> List[ProviderMetrics]:
@@ -268,6 +275,7 @@ class ProviderStatsTracker:
                         "total_cost_usd": m.total_cost_usd,
                         "total_input_tokens": m.total_input_tokens,
                         "total_output_tokens": m.total_output_tokens,
+                        "total_thinking_tokens": m.total_thinking_tokens,
                     })
                 self._dirty = False
 
@@ -301,6 +309,7 @@ class ProviderStatsTracker:
                         total_cost_usd=item.get("total_cost_usd", 0.0),
                         total_input_tokens=item.get("total_input_tokens", 0),
                         total_output_tokens=item.get("total_output_tokens", 0),
+                        total_thinking_tokens=item.get("total_thinking_tokens", 0),
                     )
             logger.info(
                 "Loaded %d provider stats entries from %s",

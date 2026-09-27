@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Stress Test Suite - AI Publisher Pro
+Stress Test Suite - BookDesk
 =====================================
 
 Comprehensive stress testing for system stability:
@@ -118,7 +118,7 @@ def sample_japanese_text():
 def sample_english_text():
     """Sample English text for testing"""
     return """
-    This is a test document for the AI Publisher Pro system.
+    This is a test document for the BookDesk system.
 
     Chapter 1: Introduction
 

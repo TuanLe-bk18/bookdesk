@@ -1,5 +1,5 @@
 """
-Image Embedding Models - AI Publisher Pro
+Image Embedding Models - BookDesk
 
 Data models for image extraction and embedding.
 """

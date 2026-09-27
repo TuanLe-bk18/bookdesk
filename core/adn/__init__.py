@@ -29,7 +29,7 @@ Usage:
     dict_output = adn.to_dict()
 
 Version: 1.0.0
-Author: AI Translator Pro Team
+Author: BookDesk Team
 """
 
 from .schema import (

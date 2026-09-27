@@ -1,6 +1,6 @@
 {
-  "name": "AI Publisher Pro",
-  "short_name": "AIPubPro",
+  "name": "BookDesk",
+  "short_name": "BookDesk",
   "description": "AI-powered document translation and publishing",
   "start_url": "/",
   "display": "standalone",

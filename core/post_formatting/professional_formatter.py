@@ -38,7 +38,7 @@ class PostFormattingConfig:
 
     Attributes:
         enable_heading_detection: Apply Heading 1/2/3 styles to sections
-        remove_technical_footer: Remove "AI Translator Pro | Page N" footers
+        remove_technical_footer: Remove BookDesk and legacy AI Translator Pro page footers
         clean_page_headers: Remove "Translate *.pdf" from headers
         fix_unicode_artifacts: Fix broken characters (e.g., "Erd ős" → "Erdős")
         paragraph_style: Paragraph formatting style
@@ -159,7 +159,7 @@ class ProfessionalFormatter:
 
     def _remove_technical_footers(self, doc: Document) -> int:
         """
-        Remove "AI Translator Pro | Page N" footers.
+        Remove BookDesk and legacy AI Translator Pro page footers.
 
         Args:
             doc: python-docx Document
@@ -193,12 +193,12 @@ class ProfessionalFormatter:
             bool: True if technical footer, False otherwise
 
         Patterns:
-            - "AI Translator Pro"
+            - "BookDesk" or legacy "AI Translator Pro"
             - "Page 1", "Page 2", etc.
-            - Combination: "AI Translator Pro | Page 1"
+            - Combination: "BookDesk | Page 1" or the legacy equivalent
         """
         patterns = [
-            r'AI Translator Pro',
+            r'(?:BookDesk|AI Translator Pro)',
             r'Page\s+\d+',
             r'\|\s*Page\s+\d+',
         ]

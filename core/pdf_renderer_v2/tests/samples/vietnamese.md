@@ -47,4 +47,4 @@ Cảm ơn bạn đã đọc tài liệu này. Đây là **kết thúc** của v�
 
 ---
 
-*Tài liệu được tạo bởi AI Publisher Pro*
+*Tài liệu được tạo bởi BookDesk*

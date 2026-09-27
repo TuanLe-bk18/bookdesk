@@ -193,6 +193,8 @@ def _runs_to_rl_markup(runs) -> str:
             t = f"<i>{t}</i>"
         if r.bold:
             t = f"<b>{t}</b>"
+        if r.strike:
+            t = f"<strike>{t}</strike>"
         parts.append(t)
     return "".join(parts)
 

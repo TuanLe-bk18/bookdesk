@@ -53,7 +53,7 @@ class BookWriterV2Service:
         genre: str = "non-fiction",
         audience: str = "",
         subtitle: str = "",
-        author_name: str = "AI Publisher Pro",
+        author_name: str = "BookDesk",
         language: str = "en",
         output_formats: List[str] = None,
         words_per_page: int = 300,

@@ -1,4 +1,4 @@
-# Testing Guide - AI Translator Pro
+# Testing Guide - BookDesk
 
 ## Overview
 
@@ -434,7 +434,7 @@ class TestFeatureX:
 **1. Import Errors**
 ```bash
 # Ensure project root is in path
-export PYTHONPATH="${PYTHONPATH}:/path/to/dich-tai-lieu"
+export PYTHONPATH="${PYTHONPATH}:/path/to/bookdesk"
 ```
 
 **2. Async Tests Failing**

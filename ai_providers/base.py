@@ -1,6 +1,6 @@
 """
 Base AI Provider - Abstract Interface
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 """
 
 from abc import ABC, abstractmethod

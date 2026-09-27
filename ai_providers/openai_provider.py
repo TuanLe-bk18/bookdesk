@@ -1,6 +1,6 @@
 """
 OpenAI Provider - GPT-4, GPT-4o, etc.
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 """
 
 import base64

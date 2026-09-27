@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Publisher Pro - File Cleanup")
+    parser = argparse.ArgumentParser(description="BookDesk - File Cleanup")
     parser.add_argument(
         "--dry-run",
         action="store_true",

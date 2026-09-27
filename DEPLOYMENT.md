@@ -1,4 +1,4 @@
-# AI Publisher Pro — Deployment Guide
+# BookDesk — Deployment Guide
 
 ## Requirements
 
@@ -15,8 +15,8 @@
 
 ```bash
 # 1. Clone
-git clone https://github.com/your-org/ai-publisher-pro.git
-cd ai-publisher-pro
+git clone https://github.com/your-org/bookdesk.git
+cd bookdesk
 
 # 2. Configure
 cp .env.production .env
@@ -94,14 +94,14 @@ docker compose down -v          # Stop + remove volumes (DESTROYS DATA)
 
 ```bash
 bash backup.sh
-# Creates: backups/aipub_backup_YYYYMMDD_HHMMSS.tar.gz
+# Creates: backups/bookdesk_backup_YYYYMMDD_HHMMSS.tar.gz
 ```
 
 ### Automated Daily Backup (crontab)
 
 ```bash
 # Add to crontab: crontab -e
-0 2 * * * cd /path/to/ai-publisher-pro && bash backup.sh >> /var/log/aipub-backup.log 2>&1
+0 2 * * * cd /path/to/bookdesk && bash backup.sh >> /var/log/bookdesk-backup.log 2>&1
 ```
 
 ### Restore from Backup
@@ -111,7 +111,7 @@ bash backup.sh
 docker compose down
 
 # Extract backup
-tar -xzf backups/aipub_backup_YYYYMMDD_HHMMSS.tar.gz -C /tmp/restore
+tar -xzf backups/bookdesk_backup_YYYYMMDD_HHMMSS.tar.gz -C /tmp/restore
 
 # Copy data back
 docker compose cp /tmp/restore/data backend:/app/data

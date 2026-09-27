@@ -20,6 +20,7 @@ import {
   Brain,
   ExternalLink,
   Check,
+  Upload,
 } from "lucide-react";
 import Link from "next/link";
 import { Card, CardHeader, CardContent } from "@/components/ui/card";
@@ -56,8 +57,20 @@ function DownloadButton({ jobId, format, filename }: { jobId: string; format: st
       <div className="flex items-center gap-3">
         <FileText className="w-5 h-5" style={{ color: "var(--fg-icon)" }} strokeWidth={1.5} />
         <div>
-          <p className="text-sm font-medium" style={{ color: "var(--fg-primary)" }}>{filename}</p>
-          <p className="text-xs uppercase" style={{ color: "var(--fg-tertiary)" }}>{format}</p>
+          <p className="text-sm font-medium" style={{ color: "var(--fg-primary)" }}>
+            {format === "editorial"
+              ? "Gói biên tập song ngữ · ChatGPT web"
+              : format.startsWith("editorial_revision_")
+                ? `Bản đã biên tập · ${filename}`
+                : filename}
+          </p>
+          <p className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
+            {format === "editorial"
+              ? "ZIP · Nguyên tác, bản nháp, từng phần để biên tập và sổ quy ước"
+              : format.startsWith("editorial_revision_")
+                ? "Bản nhập từ gói biên tập · Chưa xác minh chất lượng"
+                : format.toUpperCase()}
+          </p>
         </div>
       </div>
       <Download className="w-4 h-4" style={{ color: "var(--color-notion-blue)" }} strokeWidth={1.5} />
@@ -76,6 +89,27 @@ export default function JobDetailPage({
   const cancelJob = useCancelJob();
   const restartJob = useRestartJob();
   const submitFallbackDecision = useSubmitFallbackDecision();
+  const editorialImportInputRef = useRef<HTMLInputElement>(null);
+  const [editorialImporting, setEditorialImporting] = useState(false);
+  const [editorialImportError, setEditorialImportError] = useState<string | null>(null);
+  const [editorialImportWarnings, setEditorialImportWarnings] = useState<string[]>([]);
+
+  const importEditorialBundle = async (file?: File) => {
+    if (!file) return;
+    setEditorialImporting(true);
+    setEditorialImportError(null);
+    setEditorialImportWarnings([]);
+    try {
+      const result = await jobsApi.importEditorial(id, file);
+      setEditorialImportWarnings(result.warnings || []);
+      await refetch();
+    } catch (err) {
+      setEditorialImportError(err instanceof Error ? err.message : "Không thể nhập gói biên tập");
+    } finally {
+      setEditorialImporting(false);
+      if (editorialImportInputRef.current) editorialImportInputRef.current.value = "";
+    }
+  };
 
   // Browser notification on job completion/failure
   const prevStatusRef = useRef<string | undefined>(undefined);
@@ -832,6 +866,45 @@ export default function JobDetailPage({
             </h3>
           </CardHeader>
           <CardContent>
+            {job._outputPaths?.editorial && (
+              <div className="mb-4 p-3 rounded-md" style={{ background: "var(--bg-secondary)", border: "1px solid var(--border-default)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium" style={{ color: "var(--fg-primary)" }}>
+                      Nhập lại bản ChatGPT đã biên tập
+                    </p>
+                    <p className="text-xs mt-0.5" style={{ color: "var(--fg-secondary)" }}>
+                      Tải lên gói ZIP đã sửa để tạo bản EPUB và Word mới. Giữ nguyên các tệp nguồn và bản nháp trong gói. Bản dịch gốc được giữ lại.
+                    </p>
+                  </div>
+                  <input
+                    ref={editorialImportInputRef}
+                    className="hidden"
+                    type="file"
+                    accept=".zip,application/zip"
+                    onChange={(event) => void importEditorialBundle(event.target.files?.[0])}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={editorialImporting}
+                    disabled={editorialImporting}
+                    onClick={() => editorialImportInputRef.current?.click()}
+                  >
+                    <Upload className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
+                    {editorialImporting ? "Đang kiểm tra và xuất bản…" : "Nhập ZIP đã biên tập"}
+                  </Button>
+                </div>
+                {editorialImportError && (
+                  <p className="mt-2 text-xs" style={{ color: "var(--color-notion-red)" }}>{editorialImportError}</p>
+                )}
+                {editorialImportWarnings.length > 0 && (
+                  <div className="mt-2 text-xs space-y-1" style={{ color: "var(--color-notion-orange)" }}>
+                    {editorialImportWarnings.map((warning) => <p key={warning}>⚠ {warning}</p>)}
+                  </div>
+                )}
+              </div>
+            )}
             {/* UX-22: PDF preview */}
             {outputs.some((o) => o.format === "pdf") && (
               <div className="mb-3">

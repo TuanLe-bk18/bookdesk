@@ -1,5 +1,5 @@
 """
-PDF Image Embedder - AI Publisher Pro
+PDF Image Embedder - BookDesk
 
 Embed images into PDF documents using ReportLab.
 Supports auto-sizing, captions, and inline positioning.

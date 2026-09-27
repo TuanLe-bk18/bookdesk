@@ -193,7 +193,7 @@ class BackupManager:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Publisher Pro - Backup Manager")
+    parser = argparse.ArgumentParser(description="BookDesk - Backup Manager")
     parser.add_argument("--list", action="store_true", help="List existing backups")
     parser.add_argument("--restore", type=str, help="Restore from backup archive path")
     parser.add_argument("--max-backups", type=int, default=10, help="Max backups to retain")

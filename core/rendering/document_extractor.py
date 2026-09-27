@@ -27,6 +27,7 @@ from core.rendering.document_ast import (
     InlineRun,
     ListBlock,
     Paragraph,
+    SceneBreak,
     StyleSheet,
     TableBlock,
 )
@@ -216,17 +217,19 @@ def _docx_runs(paragraph) -> Optional[List[InlineRun]]:
         if not run.text:
             continue
         bold, italic, code = bool(run.bold), bool(run.italic), _run_is_code(run)
-        if bold or italic or code:
+        strike = bool(run.font.strike)
+        if bold or italic or code or strike:
             any_format = True
         if (
             merged
             and merged[-1].bold == bold
             and merged[-1].italic == italic
             and merged[-1].code == code
+            and merged[-1].strike == strike
         ):
             merged[-1] = replace(merged[-1], text=merged[-1].text + run.text)
         else:
-            merged.append(InlineRun(text=run.text, bold=bold, italic=italic, code=code))
+            merged.append(InlineRun(text=run.text, bold=bold, italic=italic, code=code, strike=strike))
 
     if not any_format:
         return None
@@ -386,6 +389,12 @@ def extract_text(path: Union[str, Path]) -> DocumentAST:
 
         if not line:
             flush_list()
+            i += 1
+            continue
+
+        if re.fullmatch(r"(?:-{3,}|\*{3,}|(?:\*\s+){2,}\*)", line):
+            flush_list()
+            ast.add_block(SceneBreak(symbol=line))
             i += 1
             continue
 

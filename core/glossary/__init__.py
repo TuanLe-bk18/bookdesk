@@ -1,6 +1,6 @@
 """
 Glossary Management Module
-AI Publisher Pro - Terminology consistency for translations
+BookDesk - Terminology consistency for translations
 
 Features:
 - Glossary CRUD operations

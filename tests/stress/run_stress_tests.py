@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Stress Test Runner - AI Publisher Pro
+Stress Test Runner - BookDesk
 ======================================
 
 Easy-to-use stress test runner with configurable levels.
@@ -31,7 +31,7 @@ def print_header():
     """Print test header"""
     print("""
 ╔══════════════════════════════════════════════════════════════════════════════╗
-║                    AI PUBLISHER PRO - STRESS TEST SUITE                      ║
+║                    BOOKDESK - STRESS TEST SUITE                      ║
 ╠══════════════════════════════════════════════════════════════════════════════╣
 ║  Testing: Core modules, API endpoints, Japanese OCR, Translation pipeline   ║
 ║  Purpose: Ensure system stability under load                                 ║
@@ -152,7 +152,7 @@ def run_quick_sanity_check():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Run AI Publisher Pro stress tests"
+        description="Run BookDesk stress tests"
     )
     parser.add_argument(
         "--level",

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-API Stress Test Suite - AI Publisher Pro
+API Stress Test Suite - BookDesk
 ==========================================
 
 HTTP endpoint stress testing:

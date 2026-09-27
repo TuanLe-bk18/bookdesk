@@ -40,7 +40,7 @@ class TMExporter:
         segments: List[Dict],
         source_lang: str = "en",
         target_lang: str = "vi",
-        created_by: str = "AI Publisher Pro"
+        created_by: str = "BookDesk"
     ) -> str:
         """
         Export segments to TMX 1.4b format.
@@ -60,13 +60,13 @@ class TMExporter:
 
         # Header
         header = ET.SubElement(root, "header")
-        header.set("creationtool", "AI Publisher Pro")
+        header.set("creationtool", "BookDesk")
         header.set("creationtoolversion", "3.0")
         header.set("datatype", "plaintext")
         header.set("segtype", "sentence")
         header.set("adminlang", "en")
         header.set("srclang", source_lang)
-        header.set("o-tmf", "AI Publisher Pro TM")
+        header.set("o-tmf", "BookDesk TM")
         header.set("creationdate", datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
         header.set("creationid", created_by)
 

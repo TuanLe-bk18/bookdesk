@@ -1,6 +1,6 @@
 """
 Test Suite: Vision Provider Fallback
-AI Publisher Pro
+BookDesk
 
 Tests for Claude Vision → OpenAI Vision fallback mechanism.
 """

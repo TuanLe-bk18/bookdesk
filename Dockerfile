@@ -1,5 +1,5 @@
 # =============================================================================
-# AI Publisher Pro — Production Backend Dockerfile
+# BookDesk — Production Backend Dockerfile
 # Multi-stage build for minimal image size
 # Python 3.13 | FastAPI + uvicorn
 # =============================================================================
@@ -23,7 +23,7 @@ RUN python -m venv /opt/venv \
 # Stage 2: Production image
 FROM python:3.13-slim
 
-LABEL maintainer="AI Publisher Pro Team"
+LABEL maintainer="BookDesk Team"
 LABEL version="3.3.1"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -1,5 +1,5 @@
 """
-Output File Validation Tests for AI Publisher Pro
+Output File Validation Tests for BookDesk
 
 Validates the structure and content of generated documents:
 - DOCX structure (cover, title page, TOC, content)

@@ -1,6 +1,6 @@
 """
 AI Provider Manager
-AI Publisher Pro - Multi-Provider Support
+BookDesk - Multi-Provider Support
 
 Manages multiple AI providers and allows easy switching.
 """

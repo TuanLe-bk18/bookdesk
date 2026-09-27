@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Health Monitoring & Cost Tracking for AI Translator Pro
+Health Monitoring & Cost Tracking for BookDesk
 
 Provides health checks and cost analytics for the translation system.
 """

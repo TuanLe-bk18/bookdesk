@@ -269,8 +269,11 @@ class TestCacheWiring:
         client = FakeClient()
         cache = FakeCache()
         pub = _make_publisher(client, cache=cache)
-        key = pub._chunk_cache_key("Hello", "en", "vi", "essay")
+        asyncio.run(pub._translate_chunk(_Chunk("Hello"), _DNA(), _Profile(),
+                                        "en", "vi", profile_id="essay"))
+        key = next(iter(cache.store))
         cache.store[key] = "CACHED-RESULT"
+        client.calls.clear()
         out = asyncio.run(pub._translate_chunk(_Chunk("Hello"), _DNA(), _Profile(),
                                                "en", "vi", profile_id="essay"))
         assert out == "CACHED-RESULT"

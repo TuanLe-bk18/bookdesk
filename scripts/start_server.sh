@@ -1,14 +1,14 @@
 #!/bin/bash
 
 # ============================================================================
-# API Server Startup Script - AI Translator Pro
+# API Server Startup Script - BookDesk
 # Mục đích: Start API server với proper configuration và monitoring
 # ============================================================================
 
 cd "$(dirname "$0")/.." || exit 1
 
 echo "=========================================================================="
-echo "  AI TRANSLATOR PRO - API SERVER"
+echo "  BOOKDESK - API SERVER"
 echo "=========================================================================="
 echo ""
 

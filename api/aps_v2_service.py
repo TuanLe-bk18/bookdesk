@@ -25,6 +25,7 @@ from api.services.provider_stats import ProviderStatsTracker, CallRecord
 from api.services.provider_router import ProviderRouter, RoutingMode
 from api.services.consistency_checker import ConsistencyChecker
 from api.services.layout_analyzer import LayoutAnalyzer
+from api.services.editorial_import import EditorialImportError, validate_editorial_revision
 from api.coordination import JobCoordinator
 from core_v2.aio_utils import run_blocking
 from api.services.epub_renderer import EpubRenderer, is_available as epub_available
@@ -85,6 +86,14 @@ class LLMClientAdapter:
             model=model,
             fallback_approval_callback=fallback_approval_callback,
         )
+
+    def translation_cache_identity(self):
+        client = self._unified_client
+        provider = client._current_provider or client.preferred_provider
+        return provider, client.PROVIDER_CONFIG[provider]["text_model"]
+
+    def translation_cache_settings(self):
+        return {"thinking_level": self._unified_client.thinking_level}
 
     async def chat(
         self,
@@ -289,6 +298,7 @@ class APSV2Service:
         thinking_level: Optional[str] = None,  # Thinking level: 'high', 'medium', 'low', 'off'
     ) -> Dict:
         """Create and start a new publishing job."""
+        UnifiedLLMClient.resolve_text_provider(provider, model, self.provider)
 
         # Security: only accept a cover_image that lives under our uploads dir,
         # so a caller can't point it at an arbitrary server file.
@@ -412,17 +422,7 @@ class APSV2Service:
             return
 
         # Determine provider to use
-        use_provider = provider or self.provider
-        if model:
-            # Auto-detect provider from model name
-            if 'claude' in model.lower():
-                use_provider = 'anthropic'
-            elif 'gpt' in model.lower():
-                use_provider = 'openai'
-            elif 'gemini' in model.lower():
-                use_provider = 'gemini'
-            elif 'deepseek' in model.lower():
-                use_provider = 'deepseek'
+        use_provider = UnifiedLLMClient.resolve_text_provider(provider, model, self.provider)
 
         # QAPR: data-driven provider routing when no explicit provider given
         routing_decision = None
@@ -520,6 +520,7 @@ class APSV2Service:
                 target_lang=job["target_language"],
                 profile_id=job["profile_id"],
                 output_format=first_format,
+                source_format=Path(source_file).suffix,
                 progress_callback=progress_callback,
                 use_vision=use_vision,  # NEW: Pass Vision mode flag
                 docx_template=docx_template,  # Professional DOCX template
@@ -551,6 +552,17 @@ class APSV2Service:
             # Handle first output format
             if result.output_path:
                 job["output_paths"][first_format] = str(result.output_path)
+
+            editorial_path = getattr(result, "editorial_path", None)
+            if editorial_path:
+                try:
+                    archive = await run_blocking(
+                        shutil.make_archive, str(editorial_path), "zip", str(editorial_path),
+                    )
+                    job["output_paths"]["editorial"] = archive
+                except Exception:
+                    logger.exception("[%s] Editorial archive failed", job_id)
+                    job.setdefault("output_errors", {})["editorial"] = "Could not package the editorial files"
 
             # tripped its formula sniffer onto the xelatex road, which fails on
             # machines without LaTeX — and the failure was logged then swallowed,
@@ -779,10 +791,12 @@ class APSV2Service:
                 doc_type = job.get("profile_id", "general")
 
                 calls = max(1, usage.get("total_calls", 1) or 1)
-                billed_output = max(
-                    usage.get("total_output_tokens", 0),
-                    usage.get("total_tokens", 0) - usage.get("total_input_tokens", 0)
-                )
+                thinking = usage.get("total_thinking_tokens", 0)
+                raw_output = usage.get("total_output_tokens", 0)
+                input_toks = usage.get("total_input_tokens", 0)
+                actual_cost = usage.get("total_cost_usd")
+                if actual_cost is None or actual_cost == 0.0:
+                    actual_cost = usage.get("estimated_cost_usd", 0.0)
 
                 self._provider_stats.record(CallRecord(
                     provider=use_provider,
@@ -791,9 +805,10 @@ class APSV2Service:
                     success=result.error is None,
                     latency_ms=job_elapsed,
                     quality_score=eqs_score,
-                    cost_usd=usage.get("estimated_cost_usd", 0.0),
-                    input_tokens=usage.get("total_input_tokens", 0),
-                    output_tokens=billed_output,
+                    cost_usd=actual_cost,
+                    input_tokens=input_toks,
+                    output_tokens=raw_output,
+                    thinking_tokens=thinking,
                     calls_count=calls,
                 ))
 
@@ -807,21 +822,68 @@ class APSV2Service:
         except asyncio.CancelledError:
             job["status"] = JobStatusV2.CANCELLED
             job["error"] = "Job cancelled"
-            await run_blocking(self._repo.mark_failed, job_id, "Job cancelled by user")
+            if llm_client:
+                job["usage_stats"] = llm_client.get_usage_stats()
+            await run_blocking(
+                self._repo.mark_failed,
+                job_id,
+                "Job cancelled by user",
+                job.get("usage_stats"),
+            )
             logger.info(f"[{job_id}] Job cancelled")
+
+            # QAPR: record cancelled job's real consumed tokens and cost
+            try:
+                usage = job.get("usage_stats", {})
+                if hasattr(usage, "to_dict"):
+                    usage = usage.to_dict()
+                calls = max(0, usage.get("total_calls", 0) or 0)
+                thinking = usage.get("total_thinking_tokens", 0)
+                raw_output = usage.get("total_output_tokens", 0)
+                input_toks = usage.get("total_input_tokens", 0)
+                actual_cost = usage.get("total_cost_usd", usage.get("estimated_cost_usd", 0.0))
+                lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
+                doc_type = job.get("profile_id", "general")
+                if calls > 0:
+                    self._provider_stats.record(CallRecord(
+                        provider=use_provider,
+                        language_pair=lang_pair,
+                        document_type=doc_type,
+                        success=False,
+                        latency_ms=0,
+                        cost_usd=actual_cost,
+                        input_tokens=input_toks,
+                        output_tokens=raw_output,
+                        thinking_tokens=thinking,
+                        calls_count=calls,
+                    ))
+            except Exception as rec_err:
+                logger.warning(f"[{job_id}] Cancelled job QAPR recording failed: {rec_err}")
         except (FileNotFoundError, ValueError, OSError, RuntimeError) as e:
             job["status"] = JobStatusV2.FAILED
             job["error"] = str(e)
-            await run_blocking(self._repo.mark_failed, job_id, str(e))
+            if llm_client:
+                job["usage_stats"] = llm_client.get_usage_stats()
+            await run_blocking(self._repo.mark_failed, job_id, str(e), job.get("usage_stats"))
             logger.error(f"[{job_id}] Job failed: {e}")
         except Exception as e:
             job["status"] = JobStatusV2.FAILED
             job["error"] = str(e)
-            await run_blocking(self._repo.mark_failed, job_id, str(e))
+            if llm_client:
+                job["usage_stats"] = llm_client.get_usage_stats()
+            await run_blocking(self._repo.mark_failed, job_id, str(e), job.get("usage_stats"))
             logger.error(f"[{job_id}] Job failed (unexpected): {e}", exc_info=True)
 
-            # QAPR: record failure
+            # QAPR: record failure with consumed tokens
             try:
+                usage = job.get("usage_stats", {})
+                if hasattr(usage, "to_dict"):
+                    usage = usage.to_dict()
+                calls = max(0, usage.get("total_calls", 0) or 0)
+                thinking = usage.get("total_thinking_tokens", 0)
+                raw_output = usage.get("total_output_tokens", 0)
+                input_toks = usage.get("total_input_tokens", 0)
+                actual_cost = usage.get("total_cost_usd", usage.get("estimated_cost_usd", 0.0))
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
                 self._provider_stats.record(CallRecord(
@@ -830,6 +892,11 @@ class APSV2Service:
                     document_type=doc_type,
                     success=False,
                     latency_ms=0,
+                    cost_usd=actual_cost,
+                    input_tokens=input_toks,
+                    output_tokens=raw_output,
+                    thinking_tokens=thinking,
+                    calls_count=max(1, calls),
                 ))
             except Exception:
                 pass
@@ -884,8 +951,15 @@ class APSV2Service:
 
             # Resume processing (Vision mode preserved from job record)
             use_vision = job.get("use_vision", True)
+            self._jobs[job_id] = job
             task = asyncio.create_task(self._process_job_with_limit(
-                job_id, content, use_vision=use_vision
+                job_id, content, use_vision=use_vision,
+                provider=job.get("provider"), model=job.get("model"),
+                thinking_level=job.get("thinking_level"),
+                docx_template=job.get("docx_template", "auto"),
+                pdf_template=job.get("pdf_template", "auto"),
+                cover_template=job.get("cover_template") or None,
+                cover_image=job.get("cover_image") or None,
             ))
             self._job_tasks[job_id] = task
             resumed += 1
@@ -1243,26 +1317,8 @@ class APSV2Service:
                 raise RuntimeError("python-docx required for .docx files")
 
         elif suffix == '.epub':
-            try:
-                import zipfile
-                import re
-                text_parts = []
-                with zipfile.ZipFile(file_path) as zf:
-                    names = [n for n in zf.namelist() if n.endswith(('.html', '.xhtml', '.htm'))]
-                    # Exclude cover or toc fragments if they have no text
-                    for name in names:
-                        raw = zf.read(name).decode('utf-8', errors='ignore')
-                        raw = re.sub(r'<h[1-6][^>]*>(.*?)</h[1-6]>', r'\n\n## \1\n\n', raw, flags=re.IGNORECASE | re.DOTALL)
-                        raw = re.sub(r'</p>', r'\n\n', raw, flags=re.IGNORECASE)
-                        raw = re.sub(r'<br\s*/?>', r'\n', raw, flags=re.IGNORECASE)
-                        clean = re.sub(r'<[^>]+>', ' ', raw)
-                        clean = re.sub(r'[ \t]+', ' ', clean).strip()
-                        if clean:
-                            text_parts.append(clean)
-                return '\n\n'.join(text_parts)
-            except Exception as e:
-                logger.error(f"Failed to extract EPUB text: {e}")
-                return file_path.read_text(encoding='utf-8', errors='ignore')
+            from api.services.epub_text import extract_epub_text
+            return await run_blocking(extract_epub_text, file_path)
 
         elif suffix == '.pdf':
             return await self._smart_extract_pdf(file_path, use_vision, source_lang)
@@ -1528,6 +1584,105 @@ class APSV2Service:
                 return path
 
         return None
+
+    async def import_editorial_revision(self, job_id: str, uploaded_zip: bytes) -> Dict[str, Any]:
+        """Render a reviewed editorial bundle without invoking a language model.
+
+        The downloaded archive stored on this job is the immutable provenance
+        reference.  The uploaded ZIP may only replace its manuscript files;
+        original outputs stay in place and every accepted import gets a fresh
+        revision directory and output keys.
+        """
+        job = self._jobs.get(job_id)
+        if not job:
+            raise EditorialImportError("Job not found")
+        if job.get("status") != JobStatusV2.COMPLETE:
+            raise EditorialImportError("Only completed jobs can receive an editorial revision")
+
+        reference_path = self.get_output_path(job_id, "editorial")
+        if not reference_path or reference_path.suffix.lower() != ".zip":
+            raise EditorialImportError("This job has no server editorial bundle to validate against")
+        server_zip = await run_blocking(reference_path.read_bytes)
+        revision = await run_blocking(validate_editorial_revision, server_zip, uploaded_zip)
+
+        revision_token = f"{datetime.now().strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:8]}"
+        revision_dir = self.output_dir / job_id / "editorial-revisions" / revision_token
+        await run_blocking(revision_dir.mkdir, parents=True, exist_ok=False)
+        base_name = f"{job_id}_editorial_{revision_token}"
+        markdown_path = revision_dir / f"{base_name}.md"
+        await run_blocking(markdown_path.write_text, revision.markdown, encoding="utf-8")
+
+        dna = job.get("dna")
+        title = getattr(dna, "title", "") if dna is not None else ""
+        author = getattr(dna, "author", "") if dna is not None else ""
+        if isinstance(dna, dict):
+            title = dna.get("title", title)
+            author = dna.get("author", author)
+        title = title or Path(job.get("source_file", "Document")).stem or "Document"
+        author = author or "Unknown"
+        language = job.get("target_language") or "vi"
+        docx_template = job.get("docx_template") or "ebook"
+        if docx_template == "auto":
+            docx_template = "ebook"
+        cover_template = job.get("cover_template") or None
+        cover_image = job.get("cover_image") or None
+
+        from core_v2.output_converter import OutputConverter
+
+        converter = OutputConverter(temp_dir=revision_dir / "converter-tmp")
+        epub_path = revision_dir / f"{base_name}.epub"
+        try:
+            produced_epub = await converter.convert_markdown_to_epub_professional(
+                revision.markdown, epub_path, title=title, author=author,
+                language=language, cover_template=cover_template, cover_image=cover_image,
+            )
+            if not Path(produced_epub).is_file():
+                raise RuntimeError("EPUB renderer did not create an output file")
+        except Exception:
+            # The immutable original output paths are deliberately not changed
+            # when a revision cannot be rendered.
+            raise
+
+        result_paths: Dict[str, str] = {
+            f"editorial_revision_{revision_token}_md": str(markdown_path),
+            f"editorial_revision_{revision_token}_epub": str(epub_path),
+        }
+        report_path = revision_dir / f"{base_name}_review.json"
+        await run_blocking(report_path.write_text,
+                          json.dumps(revision.consistency, ensure_ascii=False, indent=2), encoding="utf-8")
+        result_paths[f"editorial_revision_{revision_token}_json"] = str(report_path)
+        warnings = list(revision.warnings)
+        try:
+            docx_path = revision_dir / f"{base_name}.docx"
+            produced_docx = await converter.convert_markdown_to_docx_professional(
+                revision.markdown, docx_path, template=docx_template,
+                title=title, author=author, language=language,
+                cover_template=cover_template, cover_image=cover_image,
+            )
+            if Path(produced_docx).is_file():
+                result_paths[f"editorial_revision_{revision_token}_docx"] = str(produced_docx)
+            else:
+                warnings.append("DOCX revision was not produced; EPUB and Markdown are available.")
+        except Exception as exc:
+            logger.warning("[%s] Editorial revision DOCX render failed: %s", job_id, exc)
+            warnings.append("DOCX revision could not be rendered; EPUB and Markdown are available.")
+
+        revision_metadata = {
+            "id": revision_token,
+            "imported_at": datetime.now().isoformat(),
+            "segments": len(revision.segment_ids),
+            "paths": result_paths,
+            "warnings": warnings,
+        }
+        persisted = await run_blocking(self._repo.append_editorial_revision, job_id, result_paths, revision_metadata)
+        job.update(persisted)
+
+        return {
+            "revision_id": revision_token,
+            "output_paths": result_paths,
+            "warnings": warnings,
+            "segments": len(revision.segment_ids),
+        }
 
     # ==================== PROFILES ====================
 

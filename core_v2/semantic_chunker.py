@@ -178,6 +178,8 @@ class SemanticChunker:
 
             # Markdown headers
             r'^(#{1,6}\s+.+)$',
+            # Explicit EPUB section/scene boundaries, without invented titles.
+            r'^(---|\* \* \*)$',
         ]
 
         chapters = []
@@ -194,7 +196,7 @@ class SemanticChunker:
         chunks = []
 
         # Add frontmatter if there's content before first chapter
-        if chapters[0][0] > 100:
+        if chapters[0][0] > 0:
             frontmatter = text[:chapters[0][0]].strip()
             if frontmatter:
                 chunks.append(SemanticChunk(

@@ -1,5 +1,5 @@
 """
-Pytest configuration and shared fixtures for AI Translator Pro tests.
+Pytest configuration and shared fixtures for BookDesk tests.
 """
 import os
 import sys

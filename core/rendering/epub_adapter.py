@@ -42,7 +42,7 @@ h1 { font-size: 1.6em; margin: 1em 0 .5em; }
 h2 { font-size: 1.3em; margin: 1em 0 .4em; }
 h3 { font-size: 1.1em; margin: .8em 0 .3em; }
 p { margin: .4em 0; text-align: justify; }
-blockquote { margin: .6em 1.5em; font-style: italic; }
+blockquote { margin: .6em 1.5em; }
 .epigraph { text-align: right; font-style: italic; }
 .scene { text-align: center; margin: 1em 0; }
 .caption, figcaption { font-size: .9em; font-style: italic; text-align: center; }
@@ -80,10 +80,6 @@ def _sniff_mime(data: bytes) -> Optional[str]:
     return None
 
 
-def _h1_level(block: Block) -> bool:
-    return isinstance(block, Heading) and getattr(block.level, "value", 1) == 1
-
-
 def _table_xhtml(block: TableBlock) -> str:
     e = html.escape
     rows = block.rows or []
@@ -112,6 +108,8 @@ def _runs_to_xhtml(runs) -> str:
             t = f"<em>{t}</em>"
         if r.bold:
             t = f"<strong>{t}</strong>"
+        if r.strike:
+            t = f"<del>{t}</del>"
         parts.append(t)
     return "".join(parts)
 
@@ -181,12 +179,16 @@ def _block_to_xhtml(
 
 
 def _split_chapters(blocks: List[Block]) -> List[Tuple[str, List[Block]]]:
-    """Group blocks into chapters, starting a new one at each H1 heading."""
+    """Start chapters at the highest heading level present in this document."""
     chapters: List[Tuple[str, List[Block]]] = []
     title: Optional[str] = None
     buf: List[Block] = []
+    # Some valid books use H2 for their top-level parts. Respect the highest
+    # heading level actually present rather than flattening them to one file.
+    levels = [getattr(b.level, "value", 1) for b in blocks if isinstance(b, Heading)]
+    chapter_level = min(levels, default=1)
     for block in blocks:
-        if _h1_level(block):
+        if isinstance(block, Heading) and getattr(block.level, "value", 1) == chapter_level:
             if buf:
                 chapters.append((title or "Nội dung", buf))
             title = block.text
@@ -220,7 +222,7 @@ def render_epub_from_ast(
     slug = "".join(ch if ch.isalnum() else "-" for ch in book_title.lower())[:48] or "document"
 
     book = epub.EpubBook()
-    book.set_identifier(f"urn:aipub:{slug}")
+    book.set_identifier(f"urn:bookdesk:{slug}")
     book.set_title(book_title)
     book.set_language(md.language or "vi")
     if md.author:

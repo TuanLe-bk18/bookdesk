@@ -45,6 +45,7 @@ const NAV_KEYS = [
   { href: "/admin", key: "admin" as const, icon: Shield },
 ];
 
+// Persisted key retained across the BookDesk rename.
 const STORAGE_KEY = "aipub-sidebar";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -125,7 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className="text-sm font-medium"
                   style={{ color: "var(--fg-primary)" }}
                 >
-                  AI Publisher Pro
+                  BookDesk
                 </span>
               </Link>
               <div className="flex items-center gap-0.5">
@@ -258,7 +259,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             style={{ color: "var(--fg-tertiary)" }}
           >
             <span style={{ color: "var(--fg-secondary)" }}>
-              AI Publisher Pro
+              BookDesk
             </span>
             {pathname !== "/" && (
               <>

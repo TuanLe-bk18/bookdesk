@@ -83,9 +83,10 @@ class ProviderCostSummary:
     cost_per_1k_tokens: float
     total_input_tokens: int
     total_output_tokens: int
+    total_thinking_tokens: int = 0
 
     def to_dict(self) -> dict:
-        total_tokens = self.total_input_tokens + self.total_output_tokens
+        total_tokens = self.total_input_tokens + self.total_output_tokens + self.total_thinking_tokens
         return {
             "provider": self.provider,
             "total_cost_usd": round(self.total_cost_usd, 4),
@@ -100,6 +101,7 @@ class ProviderCostSummary:
             "cost_per_1k_tokens": round(self.cost_per_1k_tokens, 6),
             "total_input_tokens": self.total_input_tokens,
             "total_output_tokens": self.total_output_tokens,
+            "total_thinking_tokens": self.total_thinking_tokens,
         }
 
 
@@ -248,7 +250,8 @@ class CostDashboard:
                             avg_quality=0.96,
                             cost_per_1k_tokens=round(total_cost / total_tokens * 1000, 6) if total_tokens > 0 else 0.0,
                             total_input_tokens=total_input,
-                            total_output_tokens=total_output + total_thinking,
+                            total_output_tokens=total_output,
+                            total_thinking_tokens=total_thinking,
                         ))
                     return summaries
             except Exception as e:
@@ -272,7 +275,8 @@ class CostDashboard:
             total_quality = sum(m.total_quality_score for m in metrics_list)
             total_input = sum(m.total_input_tokens for m in metrics_list)
             total_output = sum(m.total_output_tokens for m in metrics_list)
-            total_tokens = total_input + total_output
+            total_thinking = sum(getattr(m, "total_thinking_tokens", 0) for m in metrics_list)
+            total_tokens = total_input + total_output + total_thinking
 
             summaries.append(ProviderCostSummary(
                 provider=provider,
@@ -284,6 +288,7 @@ class CostDashboard:
                 cost_per_1k_tokens=(total_cost / total_tokens * 1000) if total_tokens > 0 else 0.0,
                 total_input_tokens=total_input,
                 total_output_tokens=total_output,
+                total_thinking_tokens=total_thinking,
             ))
 
         return summaries
@@ -407,7 +412,7 @@ class CostDashboard:
                             "total_tokens": cu.get("total_tokens", 0),
                             "total_cost_usd": cost_usd,
                             "estimated_cost_usd": cost_usd,
-                            "total_cost_vnd": cu.get("total_cost_vnd") or cu.get("cost_vnd") or int(round(cost_usd * 25100)),
+                            "total_cost_vnd": cu.get("total_cost_vnd") or cu.get("cost_vnd") or int(round(cost_usd * 26086)),
                             "total_elapsed_seconds": cu.get("elapsed_seconds", 0.0),
                             "total_calls": cu.get("total_calls", 1),
                             "models_breakdown": cu.get("models_breakdown", {}),
@@ -433,8 +438,8 @@ class CostDashboard:
             output_tokens = int(words * 1.5)
             thinking_tokens = int(chunks * 15000)
             total_tokens = input_tokens + output_tokens + thinking_tokens
-            cost_usd = round((input_tokens / 1_000_000 * 0.75) + ((output_tokens + thinking_tokens) / 1_000_000 * 3.75), 4)
-            cost_vnd = int(cost_usd * 25100)
+            cost_usd = round((input_tokens / 1_000_000 * 1.50) + ((output_tokens + thinking_tokens) / 1_000_000 * 7.50), 4)
+            cost_vnd = int(cost_usd * 26086)
             model = job.get("model") or tech.get("model") or "gemini-3.8-flash"
             thinking_level = job.get("thinking_level") or tech.get("thinking_level") or "high"
 
@@ -476,7 +481,7 @@ class CostDashboard:
 
             cost_vnd = usage.get("total_cost_vnd")
             if cost_vnd is None or cost_vnd == 0:
-                cost_vnd = int(round(cost_usd * 25100))
+                cost_vnd = int(round(cost_usd * 26086))
             usage["total_cost_vnd"] = cost_vnd
 
             if not usage.get("total_calls"):
@@ -513,7 +518,7 @@ class CostDashboard:
             cost_usd = usage.get("total_cost_usd", 0.0)
             cost_vnd = usage.get("total_cost_vnd")
             if cost_vnd is None or cost_vnd == 0:
-                cost_vnd = int(round(cost_usd * 25100))
+                cost_vnd = int(round(cost_usd * 26086))
 
             model = job.get("model") or tech_params.get("model") or "gemini-3.8-flash"
             thinking_level = job.get("thinking_level") or tech_params.get("thinking_level") or "high"
@@ -650,7 +655,7 @@ class CostDashboard:
                 "thinking_tokens": s["thinking_tokens"],
                 "total_tokens": s["total_tokens"],
                 "cost_usd": cost_usd,
-                "cost_vnd": int(round(cost_usd * 25100)),
+                "cost_vnd": int(round(cost_usd * 26086)),
                 "avg_latency_seconds": avg_sec,
             })
 

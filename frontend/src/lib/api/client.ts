@@ -1,5 +1,5 @@
 /**
- * Type-safe API client for AI Publisher Pro backend.
+ * Type-safe API client for BookDesk backend.
  *
  * Endpoints matched to actual backend routes (verified 2026-02-09).
  */
@@ -279,6 +279,23 @@ export const jobs = {
       },
     );
     return mapV2Job(data);
+  },
+
+  async importEditorial(
+    jobId: string,
+    file: File,
+  ): Promise<{ revision_id: string; output_paths: Record<string, string>; warnings: string[]; segments: number }> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`${API_BASE}/api/v2/jobs/${jobId}/editorial-import`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new ApiError(res.status, data?.detail || "Editorial import failed", data);
+    }
+    return res.json();
   },
 
   getDownloadUrl(jobId: string, format: string): string {

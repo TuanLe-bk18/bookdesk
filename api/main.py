@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-FastAPI Web Server - REST API for AI Translator Pro.
+FastAPI Web Server - REST API for BookDesk.
 
 This module provides the REST API and WebSocket endpoints for the
 translation system, including:
@@ -343,7 +343,7 @@ async def _lifespan(app: "FastAPI"):
 
 
 app = FastAPI(
-    title="AI Translator Pro API",
+    title="BookDesk API",
     description="REST API for professional translation system with batch processing",
     version="3.3.1",
     docs_url="/docs" if _docs_enabled else None,
@@ -578,7 +578,7 @@ async def startup_security_check():
     if s.google_api_key:
         providers.append("Google")
     logger.info(f"\n{border}")
-    logger.info(f"AI Publisher Pro v3.3.1")
+    logger.info(f"BookDesk v3.3.1")
     logger.info(f"  Mode:      {s.security_mode}")
     logger.info(f"  Auth:      {'ON' if s.session_auth_enabled else 'OFF'}")
     logger.info(f"  Providers: {', '.join(providers) if providers else 'NONE — configure API keys!'}")
@@ -853,7 +853,7 @@ async def root():
     liveness JSON so the root isn't a broken redirect."""
     if _docs_enabled:
         return RedirectResponse(url="/docs")
-    return JSONResponse({"status": "ok", "service": "AI Translator Pro API"})
+    return JSONResponse({"status": "ok", "service": "BookDesk API"})
 
 
 # =============================================================================
@@ -1221,7 +1221,7 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
 
-    logger.info("Starting AI Translator Pro API Server...")
+    logger.info("Starting BookDesk API Server...")
     logger.info("API Documentation: http://localhost:8000/docs")
     logger.info("Dashboard: http://localhost:8000/")
 

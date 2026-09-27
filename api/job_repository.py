@@ -8,7 +8,7 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from typing import Any, Dict, Optional, List
+from typing import Any, Dict, Optional, List, Union
 from datetime import datetime
 from contextlib import contextmanager
 
@@ -173,7 +173,18 @@ class JobRepository:
                     dna_json = None
             else:
                 dna_json = None
-            usage_stats_json = json.dumps(job.get("usage_stats")) if job.get("usage_stats") else "{}"
+            usage_obj = job.get("usage_stats")
+            if hasattr(usage_obj, "to_dict") and callable(usage_obj.to_dict):
+                usage_stats_json = json.dumps(usage_obj.to_dict())
+            elif isinstance(usage_obj, dict):
+                usage_stats_json = json.dumps(usage_obj)
+            elif usage_obj:
+                try:
+                    usage_stats_json = json.dumps(usage_obj)
+                except Exception:
+                    usage_stats_json = "{}"
+            else:
+                usage_stats_json = "{}"
             technical_params_json = json.dumps(job.get("technical_params")) if job.get("technical_params") else "{}"
 
             # Convert datetime to string
@@ -244,6 +255,26 @@ class JobRepository:
                 completed_at,
                 job.get("user_id", "default_user"),
             ))
+
+    def append_editorial_revision(self, job_id: str, paths: Dict, revision: Dict) -> Dict:
+        """Atomically append a revision without overwriting concurrent imports."""
+        with self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT output_paths_json, technical_params_json FROM aps_jobs "
+                "WHERE job_id = ? AND deleted_at IS NULL AND status = 'complete'", (job_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Completed job no longer available")
+            outputs = json.loads(row["output_paths_json"] or "{}")
+            if set(outputs) & set(paths):
+                raise ValueError("Editorial revision would overwrite existing output")
+            outputs.update(paths)
+            technical = json.loads(row["technical_params_json"] or "{}")
+            technical["editorial_revisions"] = (technical.get("editorial_revisions", []) + [revision])[-20:]
+            conn.execute("UPDATE aps_jobs SET output_paths_json = ?, technical_params_json = ? WHERE job_id = ?",
+                         (json.dumps(outputs), json.dumps(technical), job_id))
+            return {"output_paths": outputs, "technical_params": technical}
 
     def get(self, job_id: str) -> Optional[Dict]:
         """Get a job by ID (excludes soft-deleted)."""
@@ -476,14 +507,42 @@ class JobRepository:
             ))
         self.record_history(job_id, "status", "running", "complete")
 
-    def mark_failed(self, job_id: str, error: str) -> None:
-        """Mark job as failed."""
+    def mark_failed(
+        self,
+        job_id: str,
+        error: str,
+        usage_stats: Optional[Union[Dict, Any]] = None,
+        technical_params: Optional[Dict] = None,
+    ) -> None:
+        """Mark job as failed, preserving any consumed usage stats."""
+        usage_json = "{}"
+        if usage_stats:
+            try:
+                if hasattr(usage_stats, "to_dict"):
+                    usage_json = json.dumps(usage_stats.to_dict())
+                elif isinstance(usage_stats, dict):
+                    usage_json = json.dumps(usage_stats)
+            except Exception:
+                usage_json = "{}"
+
+        tech_json = json.dumps(technical_params or {})
+
+        now = datetime.now().isoformat()
         with self._get_connection() as conn:
             conn.execute("""
                 UPDATE aps_jobs
-                SET status = 'failed', error = ?, updated_at = ?
+                SET status = 'failed',
+                    error = ?,
+                    usage_stats_json = CASE WHEN ? != '{}' THEN ? ELSE usage_stats_json END,
+                    technical_params_json = CASE WHEN ? != '{}' THEN ? ELSE technical_params_json END,
+                    updated_at = ?
                 WHERE job_id = ?
-            """, (error, datetime.now().isoformat(), job_id))
+            """, (
+                error,
+                usage_json, usage_json,
+                tech_json, tech_json,
+                now, job_id
+            ))
         self.record_history(job_id, "status", "running", "failed")
 
     def _row_to_dict(self, row: Any) -> Dict:

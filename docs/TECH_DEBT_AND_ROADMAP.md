@@ -1,5 +1,5 @@
 # Sổ nợ kỹ thuật, Bottleneck & Hướng phát triển
-### AI Publisher Pro v3.3.1 — `dich-tai-lieu`
+### BookDesk v3.3.1
 
 Ngày rà soát: **2026-08-18** · Phạm vi: **toàn dự án** (backend FastAPI + engine `core`/`core_v2` + frontend Next.js + deploy) · Phương pháp: 4 audit agent song song đọc từng tầng, sau đó **đối chiếu lại từng phát hiện với file:line thật** trước khi ghi. Mọi mục P0 trong tài liệu này đã được xác minh trực tiếp trong lần rà soát này, không phải suy đoán.
 

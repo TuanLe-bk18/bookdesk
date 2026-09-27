@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-Authentication Module for AI Publisher Pro
+Authentication Module for BookDesk
 
 Provides:
 - User management with SQLite storage

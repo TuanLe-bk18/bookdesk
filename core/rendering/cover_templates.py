@@ -329,7 +329,7 @@ def _academic(c, W, H, ctx):
     _bg(c, W, H, "#ffffff")
     c.setFillColor(_C("#1e3a8a"))
     c.rect(0, H - H * 0.14, W, H * 0.14, fill=1, stroke=0)
-    _text(c, "AI PUBLISHER PRO", W * 0.09, H - H * 0.09, ctx.faces["sans"], W * 0.024,
+    _text(c, "BOOKDESK", W * 0.09, H - H * 0.09, ctx.faces["sans"], W * 0.024,
           "#ffffff", align="left", tracking=W * 0.006, upper=True)
     cx, maxw = W / 2, W * 0.78
     first = H * 0.52

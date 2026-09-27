@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# AI Publisher Pro — Backup Script
+# BookDesk — Backup Script
 # Backs up all SQLite databases and uploaded files
 # Usage: bash backup.sh
 # =============================================================================
@@ -9,13 +9,13 @@ set -euo pipefail
 
 BACKUP_DIR="backups"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-BACKUP_NAME="aipub_backup_${TIMESTAMP}"
+BACKUP_NAME="bookdesk_backup_${TIMESTAMP}"
 BACKUP_PATH="${BACKUP_DIR}/${BACKUP_NAME}"
 
 mkdir -p "$BACKUP_PATH"
 
 echo "═══════════════════════════════════════════════════"
-echo "  AI Publisher Pro — Backup"
+echo "  BookDesk — Backup"
 echo "  Target: ${BACKUP_PATH}.tar.gz"
 echo "═══════════════════════════════════════════════════"
 echo ""

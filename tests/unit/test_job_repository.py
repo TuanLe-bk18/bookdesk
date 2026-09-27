@@ -110,3 +110,24 @@ class TestJobRepository:
         assert loaded["dna"]["title"] == "Warmth of Other Suns"
         assert loaded["dna"]["author"] == "Isabel Wilkerson"
 
+    def test_mark_failed_with_usage_stats(self, repo):
+        job = _make_job("job-failed-usage")
+        repo.save(job)
+
+        usage = {
+            "total_input_tokens": 1500,
+            "total_output_tokens": 500,
+            "total_thinking_tokens": 2000,
+            "total_calls": 3,
+            "total_cost_usd": 0.0075,
+        }
+        repo.mark_failed("job-failed-usage", "User cancelled", usage_stats=usage)
+
+        loaded = repo.get("job-failed-usage")
+        assert loaded is not None
+        assert loaded["status"] == "failed"
+        assert loaded["error"] == "User cancelled"
+        assert loaded["usage_stats"] is not None
+        assert loaded["usage_stats"]["total_thinking_tokens"] == 2000
+        assert loaded["usage_stats"]["total_cost_usd"] == 0.0075
+

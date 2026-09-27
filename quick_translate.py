@@ -21,7 +21,7 @@ def translate_file():
     """Dịch file với TranslatorEngine thật"""
 
     print("="*60)
-    print("🌐 AI TRANSLATOR - Quick Translation")
+    print("🌐 BOOKDESK - Quick Translation")
     print("="*60)
 
     # Get input file

@@ -1,5 +1,5 @@
 """
-Cover Image Embedder - AI Publisher Pro
+Cover Image Embedder - BookDesk
 
 Embed cover images as Page 1 in DOCX and PDF documents.
 Supports full-page covers with no margins.

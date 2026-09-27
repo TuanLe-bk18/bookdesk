@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-AI Translator Pro - Advanced Export Module
+BookDesk - Advanced Export Module
 ==========================================
 Professional document export system supporting multiple formats:
 - DOCX with advanced styling and formatting
@@ -11,7 +11,7 @@ Professional document export system supporting multiple formats:
 - Markdown for documentation
 - RTF for compatibility
 
-Author: AI Translator Pro Team
+Author: BookDesk Team
 Version: 2.0.0
 """
 
@@ -116,7 +116,7 @@ class ExportConfig:
     """Export configuration settings"""
     # Document metadata
     title: str = "Translation Document"
-    author: str = "AI Translator Pro"
+    author: str = "BookDesk"
     subject: str = "Automated Translation"
     keywords: List[str] = field(default_factory=lambda: ["translation", "AI"])
 
@@ -154,7 +154,7 @@ class ExportConfig:
     academic_mode: bool = False  # Enable academic Vietnamese polishing and formatting
     academic_polish_vietnamese: bool = False  # Apply Vietnamese academic prose enhancement
     academic_docx_formatting: bool = False  # Apply academic DOCX presentation
-    clean_boilerplate: bool = False  # Remove "AI Translator Pro" footer and metadata
+    clean_boilerplate: bool = False  # Remove "BookDesk" footer and metadata
     format_equations: bool = False  # Apply academic equation spacing and formatting
     detect_academic_structure: bool = False  # Detect and format academic structure (headings, references)
 
@@ -1418,14 +1418,14 @@ END OF COMPARISON
 def demo():
     """Demo function showing export capabilities"""
     print("=" * 70)
-    print("AI Translator Pro - Export Module Demo".center(70))
+    print("BookDesk - Export Module Demo".center(70))
     print("=" * 70)
     
     # Sample text
     sample_text = """
 # Chapter 1: Introduction
 
-This is a demonstration of the advanced export capabilities of AI Translator Pro.
+This is a demonstration of the advanced export capabilities of BookDesk.
 
 ## Features
 
@@ -1467,7 +1467,7 @@ This export module provides professional-quality document generation for all you
     
     # Initialize exporter with custom config
     config = ExportConfig(
-        title="AI Translator Pro Demo",
+        title="BookDesk Demo",
         author="Translation Team",
         subject="Export Capabilities Demo",
         keywords=["translation", "export", "demo"],

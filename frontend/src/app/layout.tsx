@@ -6,7 +6,7 @@ import { LocaleProvider } from "@/lib/i18n";
 import { ThemeProvider } from "@/lib/theme";
 
 export const metadata: Metadata = {
-  title: "AI Publisher Pro",
+  title: "BookDesk",
   description:
     "Translate & publish documents with AI-powered quality intelligence",
   manifest: "/manifest.json",

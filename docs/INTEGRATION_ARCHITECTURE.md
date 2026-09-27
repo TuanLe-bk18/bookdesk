@@ -23,7 +23,7 @@ Tích hợp 2 hệ thống thành **NHÀ XUẤT BẢN SỐ** hoàn chỉnh:
 │                                                                         │
 │  ┌──────────────┐    ┌──────────────┐    ┌──────────────┐              │
 │  │   SÁNG TÁC   │───▶│   DỊCH THUẬT │───▶│   XUẤT BẢN   │              │
-│  │  Companion   │    │  AI Publisher │    │   Unified    │              │
+│  │  Companion   │    │  BookDesk │    │   Unified    │              │
 │  │   Writer     │    │     Pro       │    │   Export     │              │
 │  └──────────────┘    └──────────────┘    └──────────────┘              │
 │                                                                         │
@@ -32,7 +32,7 @@ Tích hợp 2 hệ thống thành **NHÀ XUẤT BẢN SỐ** hoàn chỉnh:
 
 ### 1.2 Hai Hệ Thống
 
-| Component | Companion Writer | AI Publisher Pro |
+| Component | Companion Writer | BookDesk |
 |-----------|------------------|------------------|
 | **Vai trò** | Sáng tác & Chắp bút | Dịch thuật & Xuất bản |
 | **Tech** | Next.js (TypeScript) | FastAPI (Python) |
@@ -57,7 +57,7 @@ Tích hợp 2 hệ thống thành **NHÀ XUẤT BẢN SỐ** hoàn chỉnh:
         │                              │                              │
         ▼                              ▼                              ▼
 ┌───────────────┐            ┌─────────────────┐            ┌───────────────┐
-│  Companion    │            │   Integration   │            │ AI Publisher  │
+│  Companion    │            │   Integration   │            │ BookDesk  │
 │   Writer      │◀──────────▶│     Bridge      │◀──────────▶│     Pro       │
 │  Port: 3002   │            │   Port: 3003    │            │  Port: 3000   │
 │  (Next.js)    │            │   (FastAPI)     │            │  (FastAPI)    │
@@ -110,9 +110,9 @@ POST /api/bridge/webhooks/export-complete               # Callback from CW
 │  └─────────────────────────────────────────────────────────────────┘   │
 │                                    │                                   │
 │                                    ▼                                   │
-│  [2] DỊCH THUẬT (AI Publisher Pro)                                     │
+│  [2] DỊCH THUẬT (BookDesk)                                     │
 │  ┌─────────────────────────────────────────────────────────────────┐   │
-│  │  Draft được gửi đến AI Publisher Pro                            │   │
+│  │  Draft được gửi đến BookDesk                            │   │
 │  │  • Smart Extraction → Phân tích nội dung                        │   │
 │  │  • Parallel Translation → Dịch song song (5 chunks)             │   │
 │  │  • Multi-provider fallback (OpenAI → Claude → DeepSeek)         │   │
@@ -299,7 +299,7 @@ model TranslationJob {
   draftId         String
   draft           Draft    @relation(fields: [draftId], references: [id])
 
-  appJobId        String?  // AI Publisher Pro job ID
+  appJobId        String?  // BookDesk job ID
   bridgeJobId     String   @unique
 
   sourceLang      String   @default("vi")
@@ -449,7 +449,7 @@ services:
       - postgres
       - redis
 
-  # AI Publisher Pro (FastAPI)
+  # BookDesk (FastAPI)
   ai-publisher:
     build: ./ai-publisher-pro-public
     ports:
@@ -505,7 +505,7 @@ volumes:
 
 ### 8.1 Development
 ```bash
-# Terminal 1: AI Publisher Pro
+# Terminal 1: BookDesk
 cd /Users/mac/ai-publisher-pro-public
 uvicorn api.main:app --host 0.0.0.0 --port 3000 --reload
 

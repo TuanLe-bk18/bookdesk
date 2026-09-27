@@ -1,5 +1,5 @@
 """
-Centralized constants for AI Translator Pro.
+Centralized constants for BookDesk.
 All magic numbers extracted from codebase.
 """
 

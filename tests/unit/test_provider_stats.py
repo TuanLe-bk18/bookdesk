@@ -264,3 +264,27 @@ class TestPersistence:
 
         tracker2 = ProviderStatsTracker(persist_path=path)
         assert len(tracker2.get_all_metrics()) == 0
+
+    def test_save_and_load_thinking_tokens(self, tmp_path):
+        path = str(tmp_path / "stats_thinking.json")
+        tracker = ProviderStatsTracker(persist_path=path)
+        tracker.record(CallRecord(
+            provider="gemini", language_pair="en→vi", document_type="novel",
+            success=True, latency_ms=1200, quality_score=0.92,
+            cost_usd=0.0125, input_tokens=1000, output_tokens=500,
+            thinking_tokens=2500,
+        ))
+
+        m = tracker.get_metrics("gemini", "en→vi", "novel")
+        assert m.total_thinking_tokens == 2500
+        assert m.cost_per_1k_tokens == pytest.approx(0.0125 / 4000 * 1000, rel=1e-3)
+        assert m.to_dict()["total_thinking_tokens"] == 2500
+
+        # Reload in a new tracker instance
+        tracker2 = ProviderStatsTracker(persist_path=path)
+        m2 = tracker2.get_metrics("gemini", "en→vi", "novel")
+        assert m2 is not None
+        assert m2.total_thinking_tokens == 2500
+        assert m2.total_input_tokens == 1000
+        assert m2.total_output_tokens == 500
+        assert m2.cost_per_1k_tokens == pytest.approx(0.0125 / 4000 * 1000, rel=1e-3)

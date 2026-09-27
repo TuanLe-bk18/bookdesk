@@ -17,7 +17,7 @@ from core.export import ExportConfig, UniversalExporter, create_comparison_docum
 def main():
     """Demo export module"""
     print("=" * 70)
-    print("AI TRANSLATOR PRO - EXPORT MODULE DEMO".center(70))
+    print("BOOKDESK - EXPORT MODULE DEMO".center(70))
     print("=" * 70)
 
     # Sample Vietnamese translated text
@@ -68,7 +68,7 @@ Module export này cung cấp khả năng tạo tài liệu chất lượng chuy
     # Initialize exporter with custom config
     config = ExportConfig(
         title="Demo Dịch Thuật AI",
-        author="AI Translator Pro",
+        author="BookDesk",
         subject="Demo Tính Năng Export",
         keywords=["dịch thuật", "AI", "export", "demo"],
         add_header=True,

@@ -47,7 +47,7 @@ export function BookCreateForm() {
   const [targetPages, setTargetPages] = useState(200);
   const [genre, setGenre] = useState<BookV2Genre>("non-fiction");
   const [audience, setAudience] = useState("");
-  const [authorName, setAuthorName] = useState("AI Publisher Pro");
+  const [authorName, setAuthorName] = useState("BookDesk");
   const [language, setLanguage] = useState("en");
   const [outputFormats, setOutputFormats] = useState<BookV2OutputFormat[]>(["docx", "markdown"]);
   const [showPreview, setShowPreview] = useState(false);

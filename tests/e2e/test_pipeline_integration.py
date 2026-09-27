@@ -1,5 +1,5 @@
 """
-Pipeline Integration Tests for AI Publisher Pro
+Pipeline Integration Tests for BookDesk
 
 Tests the image embedding pipeline components:
 - Image extraction from PDF

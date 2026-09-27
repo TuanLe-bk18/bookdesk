@@ -332,7 +332,7 @@ class ScreenplayPipeline:
         # Assemble screenplay
         format_result = await self.screenplay_formatter.execute({
             "title": project.title,
-            "author": "AI Publisher Pro",
+            "author": "BookDesk",
             "language": project.language,
             "story_analysis": project.story_analysis,
             "scenes": completed_scenes,

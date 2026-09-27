@@ -152,7 +152,7 @@ class GlossaryExporter:
 
         source_desc = ET.SubElement(file_desc, "sourceDesc")
         p = ET.SubElement(source_desc, "p")
-        p.text = f"Exported from AI Publisher Pro on {datetime.now(timezone.utc).isoformat()}"
+        p.text = f"Exported from BookDesk on {datetime.now(timezone.utc).isoformat()}"
 
         # Body
         text = ET.SubElement(root, "text")

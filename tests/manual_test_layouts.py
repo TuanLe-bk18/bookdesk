@@ -43,7 +43,7 @@ def generate_test_docs():
         
         metadata = {
             'title': f'Premium Document ({theme.title()})',
-            'author': 'AI Publisher Pro',
+            'author': 'BookDesk',
             'subject': 'Demonstration of Commercial Print Engine'
         }
         

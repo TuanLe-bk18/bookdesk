@@ -19,7 +19,7 @@ python3 scripts/backup_db.py --dest backups
 Automate it (daily 02:30) with cron:
 
 ```cron
-30 2 * * *  cd /path/to/dich-tai-lieu && python3 scripts/backup_db.py --dest /var/backups/dtl
+30 2 * * *  cd /path/to/bookdesk && python3 scripts/backup_db.py --dest /var/backups/bookdesk
 ```
 
 Keep several days of backups and copy them off the machine (another disk / object

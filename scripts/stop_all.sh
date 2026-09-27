@@ -1,12 +1,12 @@
 #!/bin/bash
 
 # ============================================================================
-# Stop All Services Script - AI Translator Pro
+# Stop All Services Script - BookDesk
 # Mục đích: Gracefully stop all services
 # ============================================================================
 
 echo "=========================================================================="
-echo "  AI TRANSLATOR PRO - STOPPING ALL SERVICES"
+echo "  BOOKDESK - STOPPING ALL SERVICES"
 echo "=========================================================================="
 echo ""
 

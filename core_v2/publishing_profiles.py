@@ -72,12 +72,12 @@ PROFILES = {
 - Use em-dashes for interruptions
 - Maintain pacing through paragraph length
 """,
-        special_instructions="Prioritize readability and emotional impact over literal translation.",
+        special_instructions="Use natural target-language prose while preserving meaning, subtext, narrative voice and emotional restraint. Never add, omit or explain content to improve readability.",
         rendering_instructions="""
-- Start each dialogue on a new paragraph
-- Use *italic* for character thoughts and internal monologue
-- Use `---` on its own line for scene breaks
-- Keep chapter titles as `## Chapter Title` (no numbering unless original has it)
+- Preserve the original dialogue paragraph boundaries and speaker attribution
+- Preserve original italics; do not add italics to unmarked internal monologue
+- Use `---` on its own line only for scene breaks present in the source
+- Preserve source part/chapter heading levels; do not invent titles or numbering
 """,
     ),
 

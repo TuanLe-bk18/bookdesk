@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# AI Publisher Pro — Smoke Test Suite
+# BookDesk — Smoke Test Suite
 # Verifies deployment is working by checking 15+ endpoints
 # Usage: bash smoke-test.sh [BASE_URL]
 # =============================================================================
@@ -30,7 +30,7 @@ check() {
 }
 
 echo "═══════════════════════════════════════════════════"
-echo "  AI Publisher Pro — Smoke Test"
+echo "  BookDesk — Smoke Test"
 echo "  Target: $BASE_URL"
 echo "═══════════════════════════════════════════════════"
 echo ""

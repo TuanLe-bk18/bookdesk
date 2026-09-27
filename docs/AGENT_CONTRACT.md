@@ -39,7 +39,7 @@ book_output/
 │   ├── title                 # "Tiểu sử Sam Altman"
 │   ├── subtitle              # "CEO OpenAI"
 │   ├── author                # "Chu Hằng Tinh"
-│   ├── translator            # "AI Publisher Pro"
+│   ├── translator            # "BookDesk"
 │   ├── language              # {source: "zh", target: "vi"}
 │   └── publication           # {year, publisher, isbn}
 │
