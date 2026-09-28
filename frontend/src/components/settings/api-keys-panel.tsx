@@ -8,6 +8,7 @@ import { useSettingsSection, useUpdateSettings, useResetSettings } from "@/lib/a
 import { FieldInput, FieldSection } from "./form-fields";
 import type { ApiKeySettingsConfig } from "@/lib/api/types";
 import { RotateCcw, Save, Check, ShieldAlert } from "lucide-react";
+import { GeminiAccessPanel } from "./gemini-access-panel";
 
 export function ApiKeysPanel() {
   const { t } = useLocale();
@@ -47,6 +48,7 @@ export function ApiKeysPanel() {
 
   return (
     <div className="space-y-4">
+      <GeminiAccessPanel />
       {/* Warning banner */}
       <div
         className="flex items-start gap-3 px-4 py-3 text-sm"

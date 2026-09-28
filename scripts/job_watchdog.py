@@ -5,7 +5,7 @@ import time
 import requests
 import sys
 
-JOB_ID = "3f065e58-da3d-4558-8e6c-f91088f91055"
+JOB_ID = "d277a670-1287-4eeb-b9dc-adec907ad2f1"
 API_URL = f"http://127.0.0.1:8000/api/v2/jobs/{JOB_ID}"
 DECISION_URL = f"http://127.0.0.1:8000/api/v2/jobs/{JOB_ID}/fallback-decision"
 

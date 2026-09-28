@@ -183,6 +183,7 @@ class JobResponseV2(BaseModel):
 
     # Fallback approval info (when status is waiting_approval)
     pending_fallback: Optional[Dict[str, Any]] = None
+    pending_quota: Optional[Dict[str, Any]] = None
 
     model_config = ConfigDict(
         json_schema_extra={

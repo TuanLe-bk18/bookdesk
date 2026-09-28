@@ -2,6 +2,7 @@
 
 from pydantic import BaseModel, Field
 from typing import Optional
+from ai_providers.gemini_access_config import GeminiAccessConfig
 
 
 class GeneralSettingsSchema(BaseModel):
@@ -82,5 +83,6 @@ class AllSettingsResponse(BaseModel):
     translation: TranslationSettingsSchema
     book_writer: BookWriterSettingsSchema
     api_keys: ApiKeySettingsSchema
+    gemini_access: GeminiAccessConfig = Field(default_factory=GeminiAccessConfig)
     export: ExportSettingsSchema
     advanced: AdvancedSettingsSchema

@@ -156,6 +156,7 @@ function mapV2Job(data: Record<string, unknown>): TranslationJob {
     progress: (data.progress as number) || 0,
     error: (data.error as string) || undefined,
     pending_fallback: (data.pending_fallback as any) || undefined,
+    pending_quota: (data.pending_quota as TranslationJob["pending_quota"]) || undefined,
     _outputPaths: outputPaths,
     _outputErrors: (data.output_errors as Record<string, string>) || undefined,
     _qualityScore: data.quality_score as number | undefined,

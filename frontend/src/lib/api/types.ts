@@ -25,6 +25,7 @@ export interface TranslationJob {
   progress: number;
   error?: string;
   pending_fallback?: FallbackPendingInfo;
+  pending_quota?: { retry_at: number; reason: string };
 
   // Quality Intelligence (Sprint 8-12)
   eqs?: EQSReport;
@@ -818,6 +819,42 @@ export interface ApiKeySettingsConfig {
   deepseek_api_key: string;
   mathpix_app_id: string;
   mathpix_app_key: string;
+}
+
+export interface GeminiFreeProject {
+  project_id: string;
+  label: string;
+  api_key: string;
+  rpm: number;
+  tpm: number;
+  rpd: number;
+  independent_model_quotas: boolean;
+  free_tier_confirmed: boolean;
+}
+
+export interface GeminiAccessConfig {
+  mode: "existing" | "paid" | "free" | "antigravity";
+  paid_api_key: string;
+  paid_project_id: string;
+  paid_rpm: number;
+  paid_tpm: number;
+  paid_rpd: number;
+  free_projects: GeminiFreeProject[];
+  fallback_models: string[];
+  bridge_url: string;
+  bridge_token: string;
+  antigravity_model: string;
+  antigravity_timeout: number;
+}
+
+export interface GeminiAccessStatus {
+  mode: GeminiAccessConfig["mode"];
+  configured_daily_ceiling: number;
+  quota_verified: boolean;
+  cli_available: boolean;
+  bridge_configured: boolean;
+  authentication_verified: boolean;
+  free_usage: {project_id: string; model: string; rpd: number; requests_today: number; daily_reset_at: number; retry_at?: number}[];
 }
 
 export interface ExportSettingsConfig {

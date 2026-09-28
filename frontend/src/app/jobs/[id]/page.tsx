@@ -85,7 +85,7 @@ export default function JobDetailPage({
 }) {
   const { id } = use(params);
   const { data: job, isLoading, isError, error, refetch } = useJob(id);
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const cancelJob = useCancelJob();
   const restartJob = useRestartJob();
   const submitFallbackDecision = useSubmitFallbackDecision();
@@ -258,6 +258,13 @@ export default function JobDetailPage({
       </div>
 
       {/* Fallback Model Approval Alert / Modal */}
+      {job.pending_quota && job.status === "processing" && (
+        <Card><CardContent className="space-y-2">
+          <p className="font-medium">{locale === "vi" ? "Đang chờ quota" : "Waiting for quota"}</p>
+          <p className="text-sm">{locale === "vi" ? "Tự kiểm tra lại vào: " : "Next automatic check: "}{new Date(job.pending_quota.retry_at * 1000).toLocaleString()}</p>
+          <p className="text-xs">{locale === "vi" ? "Các đoạn đã hoàn thành được giữ lại. Có thể hủy job nếu không muốn chờ." : "Completed chunks are retained. Cancel the job if you do not want to wait."}</p>
+        </CardContent></Card>
+      )}
       {(job.status === "waiting_approval" || !!job.pending_fallback) && job.pending_fallback && (
         <Card
           className="border-2 shadow-md animate-in fade-in slide-in-from-top-2"

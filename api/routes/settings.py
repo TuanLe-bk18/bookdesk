@@ -12,6 +12,7 @@ from api.schemas.settings import (
     AdvancedSettingsSchema,
 )
 from core.settings.service import get_settings_service
+from ai_providers.gemini_access_config import GeminiAccessConfig
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -22,6 +23,7 @@ SECTION_SCHEMAS = {
     "api_keys": ApiKeySettingsSchema,
     "export": ExportSettingsSchema,
     "advanced": AdvancedSettingsSchema,
+    "gemini_access": GeminiAccessConfig,
 }
 
 
@@ -33,11 +35,18 @@ async def get_all_settings():
     result = {}
     for section in SECTION_SCHEMAS:
         obj = getattr(all_s, section)
-        if section == "api_keys":
+        if section in ("api_keys", "gemini_access"):
             result[section] = obj.to_masked_dict()
         else:
             result[section] = asdict(obj)
     return result
+
+
+@router.get("/gemini-access/status")
+async def gemini_access_status():
+    """Local counters/configuration only; never spend quota on a readiness probe."""
+    from ai_providers.gemini_access import access_status
+    return access_status()
 
 
 @router.get("/{section}")
@@ -61,11 +70,15 @@ async def update_section(section: str, request: Request):
     schema_cls = SECTION_SCHEMAS[section]
     try:
         validated = schema_cls(**data)
-    except Exception as e:
-        raise HTTPException(422, str(e))
+    except Exception:
+        # Pydantic errors can include submitted secrets in input_value.
+        raise HTTPException(422, "Invalid settings; check field values, unique projects and quota limits") from None
 
     svc = get_settings_service()
-    updated = svc.save_section(section, validated.model_dump())
+    try:
+        updated = svc.save_section(section, validated.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid settings or stale masked credentials; enter the key again") from exc
     return updated
 
 

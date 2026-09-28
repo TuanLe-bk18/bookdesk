@@ -108,11 +108,33 @@ class AdvancedSettings:
 
 
 @dataclass
+class GeminiAccessSettings:
+    """Explicit routing; nested credentials use the settings encryption layer."""
+    mode: str = "existing"
+    paid_api_key: str = ""
+    paid_project_id: str = "paid"
+    paid_rpm: int = 60
+    paid_tpm: int = 250000
+    paid_rpd: int = 1000
+    free_projects: list = field(default_factory=list)
+    fallback_models: list = field(default_factory=lambda: ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"])
+    bridge_url: str = ""
+    bridge_token: str = ""
+    antigravity_model: str = "gemini-3.8-flash"
+    antigravity_timeout: int = 600
+
+    def to_masked_dict(self):
+        from ai_providers.gemini_access_config import masked_config
+        return masked_config(asdict(self))
+
+
+@dataclass
 class AllSettings:
     """Container for all settings sections."""
     general: GeneralSettings = field(default_factory=GeneralSettings)
     translation: TranslationSettings = field(default_factory=TranslationSettings)
     book_writer: BookWriterSettings = field(default_factory=BookWriterSettings)
     api_keys: ApiKeySettings = field(default_factory=ApiKeySettings)
+    gemini_access: GeminiAccessSettings = field(default_factory=GeminiAccessSettings)
     export: ExportSettings = field(default_factory=ExportSettings)
     advanced: AdvancedSettings = field(default_factory=AdvancedSettings)

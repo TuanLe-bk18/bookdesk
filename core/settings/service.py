@@ -20,6 +20,7 @@ from .models import (
     ApiKeySettings,
     ExportSettings,
     AdvancedSettings,
+    GeminiAccessSettings,
 )
 
 logger = get_logger(__name__)
@@ -92,7 +93,7 @@ class SettingsService:
         if obj is None:
             raise ValueError(f"Unknown section: {section}")
         d = asdict(obj)
-        if section == "api_keys":
+        if section in ("api_keys", "gemini_access"):
             d = obj.to_masked_dict()
         return d
 
@@ -107,6 +108,8 @@ class SettingsService:
 
         if section == "api_keys":
             data = self._handle_api_key_update(obj, data)
+        elif section == "gemini_access":
+            data = self._handle_gemini_access_update(obj, data)
 
         for k, v in data.items():
             if hasattr(obj, k):
@@ -117,7 +120,7 @@ class SettingsService:
         # Also sync key fields back to global config/settings.py singleton
         self._sync_to_global(all_settings)
 
-        if section == "api_keys":
+        if section in ("api_keys", "gemini_access"):
             return obj.to_masked_dict()
         return asdict(obj)
 
@@ -130,6 +133,7 @@ class SettingsService:
             "api_keys": ApiKeySettings,
             "export": ExportSettings,
             "advanced": AdvancedSettings,
+            "gemini_access": GeminiAccessSettings,
         }
         cls = defaults_map.get(section)
         if cls is None:
@@ -138,9 +142,10 @@ class SettingsService:
         all_settings = self.load()
         setattr(all_settings, section, cls())
         self._persist(all_settings)
+        self._sync_to_global(all_settings)
 
         obj = getattr(all_settings, section)
-        if section == "api_keys":
+        if section in ("api_keys", "gemini_access"):
             return obj.to_masked_dict()
         return asdict(obj)
 
@@ -210,11 +215,13 @@ class SettingsService:
 
     def _merge(self, settings: AllSettings, data: dict) -> None:
         """Merge JSON data into AllSettings."""
-        for section_name in ("general", "translation", "book_writer", "api_keys", "export", "advanced"):
+        for section_name in ("general", "translation", "book_writer", "api_keys", "gemini_access", "export", "advanced"):
             section_data = data.get(section_name, {})
             if not section_data:
                 continue
             obj = getattr(settings, section_name)
+            if section_name == "gemini_access":
+                section_data = self._crypt_gemini_access(section_data, _decrypt)
             for k, v in section_data.items():
                 if hasattr(obj, k):
                     if section_name == "api_keys":
@@ -231,9 +238,46 @@ class SettingsService:
         # Encrypt API keys
         api_dict = asdict(settings.api_keys)
         data["api_keys"] = {k: _encrypt(v) for k, v in api_dict.items()}
+        data["gemini_access"] = self._crypt_gemini_access(asdict(settings.gemini_access), _encrypt)
 
-        with open(self._path, "w") as f:
-            json.dump(data, f, indent=2)
+        import tempfile
+        fd, temporary = tempfile.mkstemp(dir=self._path.parent, prefix=".settings-", suffix=".json")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+            os.replace(temporary, self._path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    @staticmethod
+    def _crypt_gemini_access(data, transform):
+        result = dict(data)
+        for name in ("paid_api_key", "bridge_token"):
+            result[name] = transform(result.get(name, ""))
+        result["free_projects"] = [dict(p, api_key=transform(p.get("api_key", "")))
+                                   for p in result.get("free_projects", [])]
+        return result
+
+    def _handle_gemini_access_update(self, current, data):
+        from ai_providers.gemini_access_config import GeminiAccessConfig
+        previous = asdict(current)
+        def preserve(value, old):
+            if "****" in value:
+                if not old:
+                    raise ValueError("Missing saved credential")
+                return old
+            return value  # Empty values explicitly clear this section's credentials.
+        result = dict(data)
+        for name in ("paid_api_key", "bridge_token"):
+            result[name] = preserve(result.get(name, ""), previous[name])
+        projects = {p["project_id"]: p for p in previous["free_projects"]}
+        result["free_projects"] = [dict(p, api_key=preserve(p.get("api_key", ""),
+            projects.get(p["project_id"], {}).get("api_key", ""))) for p in data.get("free_projects", [])]
+        validated = GeminiAccessConfig(**result)
+        if not _fernet and (validated.paid_api_key or validated.bridge_token or any(p.api_key for p in validated.free_projects)):
+            raise ValueError("Settings encryption is required for credentials")
+        return validated.model_dump()
 
     def _handle_api_key_update(self, current: ApiKeySettings, data: dict) -> dict:
         """Preserve existing keys if masked values are sent back."""

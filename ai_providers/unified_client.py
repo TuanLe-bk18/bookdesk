@@ -51,6 +51,8 @@ class UsageStats:
     model: str = ""
     thinking_level: str = ""
     thinking_tokens: int = 0
+    billing_mode: str = "api"
+    project_id: str = ""
 
     # Cost per 1M tokens (input/output) - approximate rates.
     # NOTE: keep legacy keys for back-compat; add current-family models.
@@ -84,6 +86,8 @@ class UsageStats:
     @property
     def cost_usd(self) -> float:
         """Estimate cost in USD including reasoning/thinking tokens"""
+        if self.billing_mode in ("free", "antigravity"):
+            return 0.0  # API spend only; AG subscription/overage credits are managed in AG.
         model_key = self.model or ""
         if model_key.startswith("models/"):
             model_key = model_key[len("models/"):]
@@ -114,6 +118,8 @@ class UsageStats:
             "provider": self.provider,
             "model": self.model,
             "thinking_level": self.thinking_level,
+            "billing_mode": self.billing_mode,
+            "project_id": self.project_id,
         }
 
 
@@ -151,11 +157,14 @@ class CumulativeStats:
         m_key = stats.model or stats.provider or "unknown"
         if stats.thinking_level:
             m_key = f"{m_key} [thinking: {stats.thinking_level}]"
+        if stats.billing_mode != "api":
+            m_key += f" [{stats.billing_mode}]"
         if m_key not in self.models_breakdown:
             self.models_breakdown[m_key] = {
                 "model": stats.model or "unknown",
                 "provider": stats.provider,
                 "thinking_level": stats.thinking_level,
+                "billing_mode": stats.billing_mode,
                 "calls": 0,
                 "input_tokens": 0,
                 "output_tokens": 0,
@@ -343,6 +352,7 @@ class UnifiedLLMClient:
         thinking_level: Optional[str] = None,
         model: Optional[str] = None,
         fallback_approval_callback: Optional[Any] = None,
+        quota_wait_callback: Optional[Any] = None,
     ):
         """
         Initialize the unified client.
@@ -390,6 +400,17 @@ class UnifiedLLMClient:
         # Usage tracking
         self._cumulative_stats = CumulativeStats()
         self._job_start_time: Optional[float] = None
+        from .gemini_access import GeminiAccessClient, load_access_config
+        access = load_access_config()
+        self._gemini_access = None
+        if access.mode != "existing":
+            self._gemini_access = GeminiAccessClient(access, api_key=api_key, on_wait=quota_wait_callback)
+            if preferred_provider in (None, "auto"):
+                self.preferred_provider = "gemini"
+            if not model:
+                self.PROVIDER_CONFIG["gemini"]["text_model"] = access.fallback_models[0]
+            if access.mode == "antigravity":
+                self.PROVIDER_CONFIG["gemini"]["text_model"] = access.antigravity_model
 
     @staticmethod
     def resolve_text_provider(provider=None, model=None, default="openai"):
@@ -403,7 +424,9 @@ class UnifiedLLMClient:
         explicit = provider if provider and provider != "auto" else None
         if explicit and inferred and explicit != inferred:
             raise ValueError("Selected model does not belong to selected provider")
-        resolved = explicit or inferred or default
+        from .gemini_access import load_access_config
+        managed = load_access_config().mode != "existing"
+        resolved = explicit or inferred or ("gemini" if managed else default)
         if resolved not in UnifiedLLMClient.PROVIDER_CONFIG:
             raise ValueError("Unsupported translation provider")
         return resolved
@@ -586,6 +609,14 @@ class UnifiedLLMClient:
         Returns:
             ProviderHealth with status and any error message
         """
+        if provider == "gemini" and self._gemini_access:
+            error = self._gemini_access.readiness()
+            if self._gemini_access.config.mode == "free" and self.PROVIDER_CONFIG["gemini"]["text_model"] not in self._gemini_access.config.fallback_models:
+                error = "Choose one of the approved Free Tier Flash models"
+            return ProviderHealth(provider=provider,
+                status=ProviderStatus.NOT_CONFIGURED if error else ProviderStatus.AVAILABLE,
+                error=error, model=self.PROVIDER_CONFIG["gemini"]["text_model"])
+
         # Check if API key is configured
         api_key = self._get_api_key(provider)
         if not api_key:
@@ -652,6 +683,10 @@ class UnifiedLLMClient:
         Returns:
             Dict mapping provider names to their health status
         """
+        if self._gemini_access and self.preferred_provider in (None, "auto", "gemini"):
+            health = await self.validate_provider("gemini")
+            self._provider_status["gemini"] = health
+            return {"gemini": health}
         results = {}
         for provider in self.PROVIDER_ORDER:
             results[provider] = await self.validate_provider(provider)
@@ -669,6 +704,14 @@ class UnifiedLLMClient:
             AllProvidersUnavailableError if no providers are available
         """
         logger.info("Auto-selecting LLM provider...")
+
+        if self._gemini_access and self.preferred_provider in (None, "auto", "gemini"):
+            health = await self.validate_provider("gemini")
+            self._provider_status["gemini"] = health
+            if health.status != ProviderStatus.AVAILABLE:
+                raise AllProvidersUnavailableError(self._provider_status)
+            self._current_provider, self._validated = "gemini", True
+            return "gemini"
 
         # If preferred provider is set and available, use it
         if self.preferred_provider:
@@ -785,6 +828,23 @@ class UnifiedLLMClient:
         Returns:
             Response object with .content attribute
         """
+        if self._gemini_access and self.preferred_provider in (None, "auto", "gemini"):
+            from types import SimpleNamespace
+            self._current_provider, self._validated = "gemini", True
+            start = time.time()
+            result = await self._gemini_access.chat(messages,
+                model=self.PROVIDER_CONFIG["gemini"]["text_model"], max_tokens=max_tokens,
+                response_format=response_format, temperature=temperature,
+                thinking_level=kwargs.get("thinking_level") or self.thinking_level)
+            usage = UsageStats(input_tokens=result["input_tokens"], output_tokens=result["output_tokens"],
+                thinking_tokens=result["thinking_tokens"], total_tokens=result["total_tokens"],
+                provider="gemini", model=result["model"], elapsed_seconds=time.time() - start,
+                thinking_level=kwargs.get("thinking_level") or self.thinking_level,
+                billing_mode=result["billing_mode"], project_id=result.get("project_id", ""))
+            self._cumulative_stats.add(usage)
+            return SimpleNamespace(content=result["content"], usage=usage,
+                truncated=result["finish_reason"] == "length", finish_reason=result["finish_reason"])
+
         has_vision = self._has_vision_content(messages)
 
         env_provider_order = [p.strip() for p in os.environ.get("PROVIDER_ORDER", "").split(",") if p.strip()]
@@ -1161,6 +1221,19 @@ class UnifiedLLMClient:
             Dict with provider statuses and recommendations
         """
         statuses = await self.validate_all_providers()
+
+        if self._gemini_access and self.preferred_provider in ("auto", "gemini"):
+            ready = statuses.get("gemini")
+            return {
+                "current_provider": "gemini",
+                "access_mode": self._gemini_access.config.mode,
+                "verification": "configuration_only",
+                "available_providers": ["gemini"] if ready and ready.status == ProviderStatus.AVAILABLE else [],
+                "vision_providers": {"available": [], "priority_order": [], "note": "Text-only managed route"},
+                "unavailable_providers": {p: {"status": h.status.value, "error": h.error}
+                    for p, h in statuses.items() if h.status != ProviderStatus.AVAILABLE},
+                "recommendation": "Configuration checked locally; provider authentication and quota are not verified.",
+            }
 
         available = [p for p, h in statuses.items() if h.status == ProviderStatus.AVAILABLE]
         no_credit = [p for p, h in statuses.items() if h.status == ProviderStatus.NO_CREDIT]

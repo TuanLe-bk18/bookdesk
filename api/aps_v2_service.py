@@ -78,22 +78,33 @@ class LLMClientAdapter:
         thinking_level: Optional[str] = None,
         model: Optional[str] = None,
         fallback_approval_callback: Optional[Any] = None,
+        quota_wait_callback: Optional[Any] = None,
     ):
+        from contextvars import ContextVar
+        self._response_model = ContextVar("bookdesk_response_model", default=None)
         self._unified_client = UnifiedLLMClient(
             preferred_provider=provider,
             api_key=api_key,
             thinking_level=thinking_level,
             model=model,
             fallback_approval_callback=fallback_approval_callback,
+            quota_wait_callback=quota_wait_callback,
         )
 
     def translation_cache_identity(self):
         client = self._unified_client
         provider = client._current_provider or client.preferred_provider
-        return provider, client.PROVIDER_CONFIG[provider]["text_model"]
+        return provider, self._response_model.get() or client.PROVIDER_CONFIG[provider]["text_model"]
 
     def translation_cache_settings(self):
-        return {"thinking_level": self._unified_client.thinking_level}
+        result = {"thinking_level": self._unified_client.thinking_level}
+        access = self._unified_client._gemini_access
+        if access:
+            result["access_mode"] = access.config.mode
+            # Cache keys distinguish a configured fallback policy from one fixed model.
+            if access.config.mode == "free":
+                result["fallback_models"] = access.config.fallback_models
+        return result
 
     async def chat(
         self,
@@ -112,7 +123,7 @@ class LLMClientAdapter:
         can request low-variance output and Anthropic prompt caching.
         """
         try:
-            return await self._unified_client.chat(
+            response = await self._unified_client.chat(
                 messages=messages,
                 max_tokens=max_tokens,
                 response_format=response_format,
@@ -120,6 +131,9 @@ class LLMClientAdapter:
                 cache_system=cache_system,
                 **kwargs
             )
+            if self._unified_client._gemini_access and getattr(response, "usage", None):
+                self._response_model.set(response.usage.model)
+            return response
         except AllProvidersUnavailableError as e:
             # Re-raise with clear message
             raise RuntimeError(str(e))
@@ -380,6 +394,11 @@ class APSV2Service:
             "user_id": user_id,
         }
 
+        # Pin the billing route before queueing, including jobs waiting for a slot.
+        from ai_providers.gemini_access import load_access_config
+        if UnifiedLLMClient.resolve_text_provider(provider, model, self.provider) == "gemini":
+            job_record["technical_params"]["gemini_access_mode"] = load_access_config().mode
+
         # Save to database FIRST
         await run_blocking(self._repo.save, job_record)
         self._jobs[job_id] = job_record
@@ -426,7 +445,20 @@ class APSV2Service:
 
         # QAPR: data-driven provider routing when no explicit provider given
         routing_decision = None
-        if not provider and not model:
+        from ai_providers.gemini_access import load_access_config
+        access_mode = load_access_config().mode
+        technical = dict(job.get("technical_params") or {})
+        saved_mode = technical.get("gemini_access_mode")
+        if saved_mode and saved_mode != access_mode:
+            job["status"] = JobStatusV2.FAILED
+            job["error"] = "Gemini access mode changed since this job started. Restore its mode before restarting the job."
+            await run_blocking(self._repo.save, job)
+            return
+        if use_provider == "gemini":
+            technical["gemini_access_mode"] = access_mode
+            job["technical_params"] = technical
+            await run_blocking(self._repo.save, job)
+        if not provider and not model and access_mode == "existing":
             try:
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
@@ -448,6 +480,23 @@ class APSV2Service:
         async def _job_fallback_approval(current_provider: str, current_model: str, candidate_model: str, reason: str):
             return await self._request_fallback_approval(job_id, current_provider, current_model, candidate_model, reason)
 
+        async def _quota_wait(until, reason):
+            if until is not None:
+                pending = {"retry_at": until, "reason": reason}
+                if job.get("pending_quota") == pending:
+                    return
+                job["pending_quota"] = pending
+                job["current_stage"] = "Đang chờ quota; sẽ tự tiếp tục khi có hạn mức."
+            elif job.get("pending_quota"):
+                job["pending_quota"] = None
+                job["current_stage"] = "Quota đã sẵn sàng; đang tiếp tục xử lý."
+            else:
+                return
+            technical = dict(job.get("technical_params") or {})
+            technical["pending_quota"] = job.get("pending_quota")
+            job["technical_params"] = technical
+            await run_blocking(self._repo.save, job)
+
         effective_thinking = thinking_level or job.get("thinking_level") or os.environ.get("GEMINI_THINKING_LEVEL", "high")
         logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}, thinking_level={effective_thinking}")
         llm_client = LLMClientAdapter(
@@ -456,6 +505,7 @@ class APSV2Service:
             thinking_level=effective_thinking,
             model=model,
             fallback_approval_callback=_job_fallback_approval,
+            quota_wait_callback=_quota_wait,
         )
         publisher = UniversalPublisher(
             llm_client=llm_client,
@@ -475,7 +525,7 @@ class APSV2Service:
             def progress_callback(progress: float, stage: str):
                 job["progress"] = progress * 100  # Convert to percentage
                 # Preserve WAITING_APPROVAL state if a sibling chunk is awaiting approval
-                if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback"):
+                if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback") and not job.get("pending_quota"):
                     job["current_stage"] = stage
                     job["status"] = "running"
                 logger.debug(f"[{job_id}] {progress*100:.1f}% - {stage}")
@@ -488,7 +538,7 @@ class APSV2Service:
                 now = time.time()
                 last_update = self._last_db_update.get(job_id, 0)
                 if now - last_update >= self._db_update_interval:
-                    if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback"):
+                    if job.get("status") != JobStatusV2.WAITING_APPROVAL and not job.get("pending_fallback") and not job.get("pending_quota"):
                         self._repo.update_progress(job_id, job["progress"], stage)
                     self._last_db_update[job_id] = now
 
@@ -690,6 +740,8 @@ class APSV2Service:
                 eqs_score = self._last_eqs_report.get("eqs_score", 0.0)
 
             technical_params = {
+                **(job.get("technical_params") or {}),
+                "pending_quota": None,
                 "provider": use_provider,
                 "model": chosen_model,
                 "thinking_level": effective_thinking,
@@ -1084,6 +1136,7 @@ class APSV2Service:
             created_at=job["created_at"],
             completed_at=job.get("completed_at"),
             pending_fallback=job.get("pending_fallback"),
+            pending_quota=job.get("pending_quota"),
         )
 
     def _cancel_local_task(self, job_id: str) -> None:
@@ -1321,6 +1374,13 @@ class APSV2Service:
             return await run_blocking(extract_epub_text, file_path)
 
         elif suffix == '.pdf':
+            from ai_providers.gemini_access import load_access_config
+            if load_access_config().mode in {"free", "antigravity"}:
+                # Never pass a PDF path to the orchestrator's paid Vision fallback.
+                text = await self._extract_pdf_text_legacy(file_path)
+                if not text.strip():
+                    raise ValueError("Free/Antigravity requires a PDF text layer; OCR the scanned PDF locally first")
+                return text
             return await self._smart_extract_pdf(file_path, use_vision, source_lang)
 
         else:

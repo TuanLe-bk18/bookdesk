@@ -141,6 +141,9 @@ async def publish_file(
         file_path = await service.save_upload(file.filename, content_bytes)
 
         # Read content (Vision mode for PDFs, with source language for OCR routing)
+        from ai_providers.gemini_access import load_access_config
+        if load_access_config().mode in {"free", "antigravity"}:
+            use_vision = False
         content = await service.read_upload(
             file_path,
             use_vision=use_vision,
