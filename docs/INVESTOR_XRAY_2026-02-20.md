@@ -430,5 +430,5 @@ None of these features have been stress-tested by external users at scale.
 ---
 
 *Report generated: February 20, 2026*
-*Codebase: `/Users/mac/ai-publisher-pro-public` (private development repository)*
-*Public repository: `github.com/nclamvn/Dich-Viet` (v3.2.0)*
+*Current codebase: `/Users/tuanle/CODE/my-project/bookdesk`*
+*Current repository: `github.com/TuanLe-bk18/bookdesk` (private)*

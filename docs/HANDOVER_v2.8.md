@@ -8,8 +8,8 @@
 
 > **Ngày**: 25/12/2024
 > **Project**: AI Publisher Pro - Document Translation & Publishing System
-> **Owner**: Lâm Nguyễn
-> **Repo**: https://github.com/nclamvn/dich-tai-lieu
+> **Owner**: TuanLe-bk18
+> **Repo hiện tại (private)**: https://github.com/TuanLe-bk18/bookdesk
 > **Status**: PRODUCTION READY (Score: 9.7/10)
 
 ---
