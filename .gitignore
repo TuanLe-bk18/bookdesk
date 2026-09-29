@@ -38,6 +38,8 @@ data/checkpoints/*
 data/temp/*
 data/*.db
 data/**/*.db
+data/*.sqlite3
+data/**/*.sqlite3
 # SQLite WAL/SHM/journal sidecars (created at runtime next to *.db)
 data/**/*.db-wal
 data/**/*.db-shm
@@ -81,4 +83,3 @@ data/.encryption_key
 # Root test document files
 /*.docx
 /*.epub
-

@@ -125,6 +125,15 @@ class ChunkInfoV2(BaseModel):
 
 class UsageStatsResponse(BaseModel):
     """Token and time usage statistics"""
+    pricing_version: Optional[str] = None
+    cost_basis: Optional[str] = None
+    historical_cost_unverified: bool = False
+    pricing_unknown: bool = False
+    gross_cost_usd: float = 0.0
+    model_discount_usd: float = 0.0
+    usd_to_vnd_rate: Optional[float] = None
+    usd_to_vnd_rate_source: Optional[str] = None
+    total_cached_input_tokens: int = 0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_thinking_tokens: int = 0

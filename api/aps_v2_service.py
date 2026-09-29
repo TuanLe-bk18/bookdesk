@@ -79,6 +79,7 @@ class LLMClientAdapter:
         model: Optional[str] = None,
         fallback_approval_callback: Optional[Any] = None,
         quota_wait_callback: Optional[Any] = None,
+        usage_callback: Optional[Any] = None,
     ):
         from contextvars import ContextVar
         self._response_model = ContextVar("bookdesk_response_model", default=None)
@@ -89,6 +90,7 @@ class LLMClientAdapter:
             model=model,
             fallback_approval_callback=fallback_approval_callback,
             quota_wait_callback=quota_wait_callback,
+            usage_callback=usage_callback,
         )
 
     def translation_cache_identity(self):
@@ -164,6 +166,9 @@ class LLMClientAdapter:
     def get_usage_stats(self) -> Dict:
         """Get usage statistics."""
         return self._unified_client.get_usage_dict()
+
+    def restore_usage_stats(self, data: Dict):
+        self._unified_client.restore_usage_stats(data)
 
     def reset_usage_stats(self):
         """Reset usage statistics (call at job start)."""
@@ -497,6 +502,13 @@ class APSV2Service:
             job["technical_params"] = technical
             await run_blocking(self._repo.save, job)
 
+        # Restore durable consumption, including earlier failed/resumed attempts.
+        previous_usage = self._repo.initialize_usage(job_id, job.get("usage_stats") or {})
+
+        def _persist_usage(event, cumulative):
+            self._repo.record_usage(job_id, event.to_dict(), cumulative)
+            job["usage_stats"] = cumulative
+
         effective_thinking = thinking_level or job.get("thinking_level") or os.environ.get("GEMINI_THINKING_LEVEL", "high")
         logger.info(f"[{job_id}] Using provider={use_provider}, model={model or 'default'}, thinking_level={effective_thinking}")
         llm_client = LLMClientAdapter(
@@ -506,6 +518,7 @@ class APSV2Service:
             model=model,
             fallback_approval_callback=_job_fallback_approval,
             quota_wait_callback=_quota_wait,
+            usage_callback=_persist_usage,
         )
         publisher = UniversalPublisher(
             llm_client=llm_client,
@@ -513,9 +526,8 @@ class APSV2Service:
             concurrency=int(os.environ.get("PUBLISHER_CONCURRENCY", "3")),
         )
 
-        # Reset usage stats at job start
-        if llm_client:
-            llm_client.reset_usage_stats()
+        llm_client.restore_usage_stats(previous_usage)
+        job["usage_stats"] = previous_usage
 
         try:
             # Captured once in async context: the callback may fire from worker
@@ -796,8 +808,9 @@ class APSV2Service:
                     },
                     "technical_specs": technical_params,
                     "cost_breakdown": {
+                        **usage,
                         "total_cost_usd": usage.get("estimated_cost_usd", 0.0),
-                        "total_cost_vnd": int(round(usage.get("estimated_cost_usd", 0.0) * 25100)),
+                        "total_cost_vnd": usage.get("total_cost_vnd"),
                         "total_tokens": usage.get("total_tokens", 0),
                         "input_tokens": usage.get("total_input_tokens", 0),
                         "output_tokens": usage.get("total_output_tokens", 0),
@@ -842,10 +855,10 @@ class APSV2Service:
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
 
-                calls = max(1, usage.get("total_calls", 1) or 1)
-                thinking = usage.get("total_thinking_tokens", 0)
-                raw_output = usage.get("total_output_tokens", 0)
-                input_toks = usage.get("total_input_tokens", 0)
+                calls = max(0, (usage.get("total_calls", 0) or 0) - previous_usage.get("total_calls", 0))
+                thinking = max(0, usage.get("total_thinking_tokens", 0) - previous_usage.get("total_thinking_tokens", 0))
+                raw_output = max(0, usage.get("total_output_tokens", 0) - previous_usage.get("total_output_tokens", 0))
+                input_toks = max(0, usage.get("total_input_tokens", 0) - previous_usage.get("total_input_tokens", 0))
                 actual_cost = usage.get("total_cost_usd")
                 if actual_cost is None or actual_cost == 0.0:
                     actual_cost = usage.get("estimated_cost_usd", 0.0)
@@ -857,7 +870,7 @@ class APSV2Service:
                     success=result.error is None,
                     latency_ms=job_elapsed,
                     quality_score=eqs_score,
-                    cost_usd=actual_cost,
+                    cost_usd=max(0.0, actual_cost - previous_usage.get("total_cost_usd", 0.0)),
                     input_tokens=input_toks,
                     output_tokens=raw_output,
                     thinking_tokens=thinking,
@@ -889,10 +902,10 @@ class APSV2Service:
                 usage = job.get("usage_stats", {})
                 if hasattr(usage, "to_dict"):
                     usage = usage.to_dict()
-                calls = max(0, usage.get("total_calls", 0) or 0)
-                thinking = usage.get("total_thinking_tokens", 0)
-                raw_output = usage.get("total_output_tokens", 0)
-                input_toks = usage.get("total_input_tokens", 0)
+                calls = max(0, (usage.get("total_calls", 0) or 0) - previous_usage.get("total_calls", 0))
+                thinking = max(0, usage.get("total_thinking_tokens", 0) - previous_usage.get("total_thinking_tokens", 0))
+                raw_output = max(0, usage.get("total_output_tokens", 0) - previous_usage.get("total_output_tokens", 0))
+                input_toks = max(0, usage.get("total_input_tokens", 0) - previous_usage.get("total_input_tokens", 0))
                 actual_cost = usage.get("total_cost_usd", usage.get("estimated_cost_usd", 0.0))
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
@@ -903,7 +916,7 @@ class APSV2Service:
                         document_type=doc_type,
                         success=False,
                         latency_ms=0,
-                        cost_usd=actual_cost,
+                        cost_usd=max(0.0, actual_cost - previous_usage.get("total_cost_usd", 0.0)),
                         input_tokens=input_toks,
                         output_tokens=raw_output,
                         thinking_tokens=thinking,
@@ -931,10 +944,10 @@ class APSV2Service:
                 usage = job.get("usage_stats", {})
                 if hasattr(usage, "to_dict"):
                     usage = usage.to_dict()
-                calls = max(0, usage.get("total_calls", 0) or 0)
-                thinking = usage.get("total_thinking_tokens", 0)
-                raw_output = usage.get("total_output_tokens", 0)
-                input_toks = usage.get("total_input_tokens", 0)
+                calls = max(0, (usage.get("total_calls", 0) or 0) - previous_usage.get("total_calls", 0))
+                thinking = max(0, usage.get("total_thinking_tokens", 0) - previous_usage.get("total_thinking_tokens", 0))
+                raw_output = max(0, usage.get("total_output_tokens", 0) - previous_usage.get("total_output_tokens", 0))
+                input_toks = max(0, usage.get("total_input_tokens", 0) - previous_usage.get("total_input_tokens", 0))
                 actual_cost = usage.get("total_cost_usd", usage.get("estimated_cost_usd", 0.0))
                 lang_pair = f"{job.get('source_language', '*')}→{job.get('target_language', '*')}"
                 doc_type = job.get("profile_id", "general")
@@ -944,7 +957,7 @@ class APSV2Service:
                     document_type=doc_type,
                     success=False,
                     latency_ms=0,
-                    cost_usd=actual_cost,
+                    cost_usd=max(0.0, actual_cost - previous_usage.get("total_cost_usd", 0.0)),
                     input_tokens=input_toks,
                     output_tokens=raw_output,
                     thinking_tokens=thinking,
@@ -1088,22 +1101,15 @@ class APSV2Service:
         usage_stats_response = None
         if job.get("usage_stats"):
             stats = job["usage_stats"]
-            raw_cost_usd = stats.get("total_cost_usd") if stats.get("total_cost_usd") is not None else stats.get("estimated_cost_usd", 0.0)
-            cost_usd = float(raw_cost_usd or 0.0)
-            cost_vnd = stats.get("total_cost_vnd") if stats.get("total_cost_vnd") is not None else int(round(cost_usd * 25100))
-            usage_stats_response = UsageStatsResponse(
-                total_input_tokens=stats.get("total_input_tokens", 0),
-                total_output_tokens=stats.get("total_output_tokens", 0),
-                total_thinking_tokens=stats.get("total_thinking_tokens", 0),
-                total_tokens=stats.get("total_tokens", 0),
-                total_elapsed_seconds=stats.get("total_elapsed_seconds", 0.0),
-                total_calls=stats.get("total_calls", 0),
-                estimated_cost_usd=cost_usd,
-                total_cost_usd=cost_usd,
-                total_cost_vnd=cost_vnd,
-                calls_by_provider=stats.get("calls_by_provider", {}),
-                models_breakdown=stats.get("models_breakdown", {}),
-            )
+            from ai_providers.cost_accounting import exchange_rate
+            rate, rate_source = exchange_rate()
+            values = dict(stats)
+            cost = float(stats.get("total_cost_usd", stats.get("estimated_cost_usd", 0)) or 0)
+            values.update(total_cost_usd=cost, estimated_cost_usd=cost,
+                          total_cost_vnd=int(round(cost * rate)),
+                          usd_to_vnd_rate=rate, usd_to_vnd_rate_source=rate_source,
+                          historical_cost_unverified=bool(stats.get("historical_cost_unverified") or not stats.get("pricing_version")))
+            usage_stats_response = UsageStatsResponse(**values)
 
         # Calculate elapsed time
         job_start = job.get("job_start_time", 0)

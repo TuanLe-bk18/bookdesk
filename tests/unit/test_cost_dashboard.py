@@ -344,7 +344,8 @@ class TestCostByFileAndModel:
         assert fc["thinking_tokens"] == 5000
         assert fc["thinking_level"] == "high"
         assert fc["cost_usd"] == 0.0202
-        assert fc["cost_vnd"] == 507
+        assert fc["cost_vnd"] == 527  # Current display FX, not the stale stored conversion.
+        assert fc["historical_cost_unverified"]
 
         model_costs = dashboard.get_cost_by_model()
         assert len(model_costs) == 1

@@ -65,9 +65,28 @@ An open-source, self-hosted platform that combines AI-powered document translati
 | 600-page extraction | ~2 hours | ~30 sec | **240x faster** |
 | 600-page translation | ~2.5 hours | ~28 min | **5x faster** |
 | Total time | ~4.5 hours | ~28 min | **10x faster** |
-| Cost per 600 pages | ~$15-30 | ~$0.28 | **50x cheaper** |
+| Cost per book | Depends on model, context, thinking and retries | Recorded per API response | See accounting notes below |
 
 ---
+
+## Cost accounting
+
+BookDesk shows estimated **API consumption after model discounts, before account
+credits**. Spending promotional credits still counts as spending.
+
+- Successful responses count even if translation validation rejects them. Input,
+  cached input, visible output and thinking are priced separately; thinking is
+  billed once. Connection probes made by the job client also count.
+- Each call stores its tokens and price snapshot in the job database. Restart and
+  resume retain earlier consumption. Records predating this journal are marked
+  unverified and are not automatically repriced.
+- `BOOKDESK_USD_TO_VND` controls the display estimate (default 26,086). Use the
+  billing month's conversion for comparisons; this is not a live FX feed.
+- Catalog: standard text/image inference; [Google pricing](https://cloud.google.com/gemini-enterprise-agent-platform/generative-ai/pricing),
+  checked 2026-09-29. Flash 3.6/3.7/3.8 model discounts expire after 2026-12-31.
+  Account credits, taxes, cache storage, grounding and other cloud services are
+  excluded. A timeout/crash before usage reaches the app can leave an unrecorded
+  charge; exact reconciliation still requires Google's billing export.
 
 ## Quick Start
 

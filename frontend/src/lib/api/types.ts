@@ -164,6 +164,8 @@ export interface GlossaryListItem {
 // ─── Dashboard ───
 
 export interface CostOverview {
+  historical_cost_unverified?: boolean;
+  usd_to_vnd_rate?: number;
   total_cost_usd: number;
   total_tokens: number;
   total_calls: number;
@@ -234,12 +236,30 @@ export interface UsageStatsResponse {
   total_cost_usd: number;
   total_cost_vnd?: number;
   estimated_cost_usd?: number;
+  /** Version of the model price table used for this calculation. */
+  pricing_version?: string;
+  pricing_unknown?: boolean;
+  /** API consumption after a model discount, before account or promotional credits. */
+  cost_basis?: "after_model_discount_before_credits";
+  /** Older records without complete pricing evidence are shown as reference only. */
+  historical_cost_unverified?: boolean;
+  /** API consumption before the model discount, when available. */
+  gross_cost_usd?: number;
+  /** Model-price discount included in the calculation, when available. */
+  model_discount_usd?: number;
+  /** Exchange rate selected by the backend for this job. */
+  usd_to_vnd_rate?: number;
+  /** Where the backend exchange rate came from, for example a configured estimate. */
+  usd_to_vnd_rate_source?: string;
   total_elapsed_seconds: number;
   total_calls: number;
   models_breakdown?: Record<string, ModelBreakdown>;
 }
 
 export interface FileCostRecord {
+  historical_cost_unverified?: boolean;
+  pricing_unknown?: boolean;
+  usd_to_vnd_rate?: number;
   job_id: string;
   filename: string;
   status: string;

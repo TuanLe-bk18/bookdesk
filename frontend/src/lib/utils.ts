@@ -1,6 +1,12 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+/**
+ * A display-only fallback. API costs remain USD estimates; this is never a
+ * statement of the amount charged to a card or covered by credits.
+ */
+export const DEFAULT_USD_TO_VND_ESTIMATE_RATE = 26_086;
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -11,6 +17,18 @@ export function formatCost(usd?: number | null): string {
   if (usd < 0.01) return `$${usd.toFixed(3)}`;
   if (usd < 1000) return `$${usd.toFixed(2)}`;
   return `$${usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export function estimateVndFromUsd(
+  usd?: number | null,
+  usdToVndRate?: number | null,
+): number {
+  if (usd == null || !Number.isFinite(usd) || usd <= 0) return 0;
+  const rate =
+    usdToVndRate != null && Number.isFinite(usdToVndRate) && usdToVndRate > 0
+      ? usdToVndRate
+      : DEFAULT_USD_TO_VND_ESTIMATE_RATE;
+  return Math.round(usd * rate);
 }
 
 export function formatNumber(n?: number | null): string {
@@ -56,4 +74,3 @@ export function statusVariant(
   };
   return map[status] || "default";
 }
-

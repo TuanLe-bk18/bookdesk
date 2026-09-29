@@ -30,7 +30,14 @@ import { QueryError } from "@/components/ui/query-error";
 import { API_BASE } from "@/lib/api/config";
 import { useJob, useCancelJob, useRestartJob, useSubmitFallbackDecision } from "@/lib/api/hooks";
 import { jobs as jobsApi } from "@/lib/api/client";
-import { formatDate, statusVariant, formatCost, formatNumber } from "@/lib/utils";
+import {
+  DEFAULT_USD_TO_VND_ESTIMATE_RATE,
+  estimateVndFromUsd,
+  formatDate,
+  statusVariant,
+  formatCost,
+  formatNumber,
+} from "@/lib/utils";
 import { useLocale } from "@/lib/i18n";
 
 function DownloadButton({ jobId, format, filename }: { jobId: string; format: string; filename: string }) {
@@ -748,14 +755,14 @@ export default function JobDetailPage({
         </Card>
       )}
 
-      {/* Technical Parameters & Cost Breakdown */}
+      {/* Technical Parameters & API Usage Estimate */}
       {(job.usage_stats || job.technical_params || job.model) && (
         <Card>
           <CardHeader>
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold flex items-center gap-2">
                 <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} strokeWidth={1.5} />
-                Thông số kỹ thuật &amp; Chi phí dịch thuật
+                Thông số kỹ thuật &amp; Ước tính tiêu thụ API
               </h3>
               <div className="flex items-center gap-2">
                 {job.thinking_level && (
@@ -804,12 +811,15 @@ export default function JobDetailPage({
                 </span>
               </div>
               <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
-                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Chi phí (USD)</span>
+                <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>Ước tính API (USD)</span>
                 <p className="text-sm font-semibold mt-0.5" style={{ color: "var(--fg-primary)" }}>
                   {formatCost(job.usage_stats?.total_cost_usd ?? job.usage_stats?.estimated_cost_usd ?? 0)}
                 </p>
                 <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                  ~{(job.usage_stats?.total_cost_vnd || Math.round((job.usage_stats?.total_cost_usd ?? job.usage_stats?.estimated_cost_usd ?? 0) * 25100)).toLocaleString("vi-VN")} ₫
+                  ~{estimateVndFromUsd(
+                    job.usage_stats?.total_cost_usd ?? job.usage_stats?.estimated_cost_usd ?? 0,
+                    job.usage_stats?.usd_to_vnd_rate,
+                  ).toLocaleString("vi-VN")} ₫
                 </span>
               </div>
               <div className="p-3 rounded-md" style={{ background: "var(--bg-secondary)" }}>
@@ -825,19 +835,32 @@ export default function JobDetailPage({
 
             {/* Token Breakdown details */}
             {job.usage_stats && (
-              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded text-xs" style={{ background: "var(--bg-secondary)" }}>
-                <span style={{ color: "var(--fg-secondary)" }}>
-                  <strong>Input:</strong> {formatNumber(job.usage_stats.total_input_tokens)}
-                </span>
-                <span style={{ color: "var(--fg-secondary)" }}>
-                  <strong>Thinking:</strong> <span className="font-mono text-purple-600 dark:text-purple-400">{formatNumber(job.usage_stats.total_thinking_tokens)}</span>
-                </span>
-                <span style={{ color: "var(--fg-secondary)" }}>
-                  <strong>Output:</strong> {formatNumber(job.usage_stats.total_output_tokens)}
-                </span>
-                <span style={{ color: "var(--fg-primary)" }}>
-                  <strong>Tổng Billed:</strong> {formatNumber(job.usage_stats.total_tokens)} tokens
-                </span>
+              <div className="space-y-2.5 p-2.5 rounded text-xs" style={{ background: "var(--bg-secondary)" }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span style={{ color: "var(--fg-secondary)" }}>
+                    <strong>Input:</strong> {formatNumber(job.usage_stats.total_input_tokens)}
+                  </span>
+                  <span style={{ color: "var(--fg-secondary)" }}>
+                    <strong>Thinking:</strong> <span className="font-mono text-purple-600 dark:text-purple-400">{formatNumber(job.usage_stats.total_thinking_tokens)}</span>
+                  </span>
+                  <span style={{ color: "var(--fg-secondary)" }}>
+                    <strong>Output:</strong> {formatNumber(job.usage_stats.total_output_tokens)}
+                  </span>
+                  <span style={{ color: "var(--fg-primary)" }}>
+                    <strong>Tổng Billed:</strong> {formatNumber(job.usage_stats.total_tokens)} tokens
+                  </span>
+                </div>
+                <p style={{ color: job.usage_stats.pricing_unknown || job.usage_stats.historical_cost_unverified || !job.usage_stats.pricing_version ? "var(--color-notion-orange)" : "var(--fg-tertiary)" }}>
+                  {job.usage_stats.pricing_unknown || job.usage_stats.historical_cost_unverified || !job.usage_stats.pricing_version
+                    ? "Dữ liệu chi phí chưa đầy đủ hoặc chưa đối soát; số hiển thị chỉ để tham khảo."
+                    : <>Sau giảm giá model, trước credits khuyến mãi hoặc thanh toán bằng thẻ. Không phải số tiền bị trừ khỏi thẻ.{" "}
+                        Tỷ giá hiển thị: {(job.usage_stats.usd_to_vnd_rate ?? DEFAULT_USD_TO_VND_ESTIMATE_RATE).toLocaleString("vi-VN")} đ/USD (ước tính).</>}
+                </p>
+                {(!job.usage_stats.historical_cost_unverified && job.usage_stats.pricing_version && (job.usage_stats.gross_cost_usd != null || job.usage_stats.model_discount_usd != null)) && (
+                  <p style={{ color: "var(--fg-tertiary)" }}>
+                    Giá gốc {formatCost(job.usage_stats.gross_cost_usd ?? 0)} · giảm giá model {formatCost(job.usage_stats.model_discount_usd ?? 0)}.
+                  </p>
+                )}
               </div>
             )}
 

@@ -18,8 +18,11 @@ services:
     environment:
       - SECURITY_MODE=${SECURITY_MODE:-production}
     volumes:
-      - app-data:/app/data
-      - app-outputs:/app/outputs
+      # Keep one local data store for both Docker and dev.sh. Named volumes
+      # hide the repository's existing jobs/outputs and make the app appear
+      # empty when switching runtimes.
+      - ./data:/app/data
+      - ./outputs:/app/outputs
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
       interval: 30s
@@ -80,6 +83,4 @@ services:
       - ssl
 
 volumes:
-  app-data:
-  app-outputs:
   redis-data:

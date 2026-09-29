@@ -79,6 +79,15 @@ class JobRepository:
                 )
             """)
 
+            # Append-only consumption journal: no prompt, response text or credentials.
+            conn.execute("""CREATE TABLE IF NOT EXISTS job_usage_baselines (
+                job_id TEXT PRIMARY KEY, usage_json TEXT NOT NULL
+            )""")
+            conn.execute("""CREATE TABLE IF NOT EXISTS job_usage_calls (
+                call_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, usage_json TEXT NOT NULL
+            )""")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_calls_job ON job_usage_calls(job_id)")
+
             # Index for finding pending/running jobs
             conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_aps_jobs_status
@@ -151,6 +160,38 @@ class JobRepository:
             """)
 
             logger.info("Database schema initialized")
+
+    def initialize_usage(self, job_id: str, baseline: Dict) -> Dict:
+        """Retain old costs as unverified; never infer missing historical calls."""
+        with self._get_connection() as conn:
+            conn.execute("""INSERT INTO job_usage_baselines(job_id, usage_json) VALUES (?, ?)
+                ON CONFLICT(job_id) DO NOTHING""", (job_id, json.dumps(baseline)))
+        return self.load_usage(job_id)
+
+    def load_usage(self, job_id: str) -> Optional[Dict]:
+        from ai_providers.unified_client import CumulativeStats, UsageStats
+        with self._get_connection() as conn:
+            baseline = conn.execute("SELECT usage_json FROM job_usage_baselines WHERE job_id = ?", (job_id,)).fetchone()
+            if baseline is None:
+                return None
+            events = conn.execute("SELECT usage_json FROM job_usage_calls WHERE job_id = ? ORDER BY call_id", (job_id,)).fetchall()
+        total = CumulativeStats.from_dict(json.loads(baseline["usage_json"]))
+        for row in events:
+            data = json.loads(row["usage_json"])
+            event = UsageStats(**{k: v for k, v in data.items() if k in UsageStats.__dataclass_fields__})
+            event.recorded_price = {k: data[k] for k in ("cost_usd", "gross_cost_usd", "model_discount_usd", "pricing_unknown", "pricing_version", "cost_basis", "pricing_snapshot")}
+            total.add(event)
+        return total.to_dict()
+
+    def record_usage(self, job_id: str, event: Dict, cumulative: Dict) -> None:
+        """Journal each successful response before downstream validation/export."""
+        with self._get_connection() as conn:
+            conn.execute("""INSERT INTO job_usage_calls(call_id, job_id, usage_json) VALUES (?, ?, ?)
+                ON CONFLICT(call_id) DO NOTHING""", (event["call_id"], job_id, json.dumps(event)))
+            if conn.rowcount == 0:
+                return
+            conn.execute("UPDATE aps_jobs SET usage_stats_json = ? WHERE job_id = ?",
+                         (json.dumps(cumulative), job_id))
 
     def save(self, job: Dict) -> None:
         """Save or update a job."""

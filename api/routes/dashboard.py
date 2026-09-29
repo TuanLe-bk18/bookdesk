@@ -217,19 +217,15 @@ async def estimate_file(
     billed_output_tokens = thinking_tokens + output_tokens
     total_tokens = input_tokens + billed_output_tokens
 
-    # Default rate is Vertex AI gemini-3.8-flash ($0.75 in, $3.75 out/thinking)
-    input_rate = 0.75
-    output_rate = 3.75
-    if "pro" in model.lower():
-        input_rate = 2.00
-        output_rate = 12.00
-    elif "flash-lite" in model.lower():
-        input_rate = 0.075
-        output_rate = 0.30
-
-    cost_usd = round((input_tokens / 1_000_000 * input_rate) + (billed_output_tokens / 1_000_000 * output_rate), 2)
-    exchange_rate = 25100
-    cost_vnd = int(math.ceil(cost_usd * exchange_rate / 1000) * 1000)
+    from ai_providers.cost_accounting import price_usage, exchange_rate
+    # Per-request tier selection: a book spans many requests, not one long prompt.
+    quote = price_usage(model, input_tokens / max(1, chunks), billed_output_tokens / max(1, chunks))
+    cost_usd = quote["cost_usd"] * max(1, chunks)
+    snapshot = quote["pricing_snapshot"]
+    factor = 1 - snapshot["model_discount_fraction"]
+    input_rate, output_rate = snapshot["input_per_million"] * factor, snapshot["output_per_million"] * factor
+    exchange_rate_value, rate_source = exchange_rate()
+    cost_vnd = int(round(cost_usd * exchange_rate_value))
 
     estimated_calls = max(1, int(chunks * aux_factor))
     estimated_seconds = max(10, int(math.ceil(chunks / 5) * 18))
@@ -253,6 +249,10 @@ async def estimate_file(
         "input_rate_per_1m": input_rate,
         "output_rate_per_1m": output_rate,
         "cost_usd": cost_usd,
+        "pricing_unknown": quote["pricing_unknown"],
+        "cost_basis": quote["cost_basis"],
+        "usd_to_vnd_rate": exchange_rate_value,
+        "usd_to_vnd_rate_source": rate_source,
         "cost_vnd": cost_vnd,
         "estimated_duration_seconds": estimated_seconds,
         "estimated_duration_minutes": estimated_minutes,

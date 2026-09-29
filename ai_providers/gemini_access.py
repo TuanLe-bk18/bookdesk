@@ -90,14 +90,9 @@ class GeminiAccessClient:
         if thinking_level and thinking_level != "off":
             params["extra_body"] = {"google": {"thinking_config": {"thinking_level": thinking_level}}}
         response = await self._clients[key].chat.completions.create(**params)
-        usage = response.usage
-        details = getattr(usage, "completion_tokens_details", None)
-        reasoning = getattr(details, "reasoning_tokens", 0) or 0
-        output = getattr(usage, "completion_tokens", 0) or 0
+        from .cost_accounting import normalize_usage
         return {"content": response.choices[0].message.content or "", "model": model,
-                "input_tokens": getattr(usage, "prompt_tokens", 0) or 0,
-                "output_tokens": max(0, output - reasoning), "thinking_tokens": reasoning,
-                "total_tokens": getattr(usage, "total_tokens", 0) or 0,
+                **normalize_usage(response.usage),
                 "finish_reason": response.choices[0].finish_reason}
 
     async def chat(self, messages, model, max_tokens=65536, temperature=None,

@@ -32,6 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 import json
+from ai_providers.cost_accounting import exchange_rate
 import math
 from pathlib import Path
 
@@ -57,6 +58,7 @@ class CostOverview:
     avg_cost_per_1k_tokens: float
     provider_count: int
     language_pairs: List[str]
+    historical_cost_unverified: bool = True
 
     def to_dict(self) -> dict:
         return {
@@ -67,6 +69,9 @@ class CostOverview:
             "avg_cost_per_1k_tokens": round(self.avg_cost_per_1k_tokens, 6),
             "provider_count": self.provider_count,
             "language_pairs": self.language_pairs,
+            "historical_cost_unverified": self.historical_cost_unverified,
+            "usd_to_vnd_rate": exchange_rate()[0],
+            "usd_to_vnd_rate_source": exchange_rate()[1],
         }
 
 
@@ -156,7 +161,7 @@ class CostDashboard:
 
                 if valid_jobs:
                     total_cost = sum(u.get("total_cost_usd", 0.0) for _, u in valid_jobs)
-                    total_calls = sum(u.get("total_calls", 1) for _, u in valid_jobs)
+                    total_calls = sum(u.get("total_calls", 0) for _, u in valid_jobs)
                     total_tokens = sum(u.get("total_tokens", 0) for _, u in valid_jobs)
                     providers = {j.get("provider") or "gemini" for j, _ in valid_jobs}
                     lang_pairs = sorted({
@@ -172,6 +177,7 @@ class CostDashboard:
                         avg_cost_per_1k_tokens=round(total_cost / total_tokens * 1000, 6) if total_tokens > 0 else 0.0,
                         provider_count=len(providers),
                         language_pairs=lang_pairs,
+                        historical_cost_unverified=any(u.get("historical_cost_unverified") or u.get("pricing_unknown") for _, u in valid_jobs),
                     )
             except Exception as e:
                 logger.warning(f"Error computing overview from repository: {e}")
@@ -391,7 +397,7 @@ class CostDashboard:
         return max(breakdown, key=value_score)
 
     def _resolve_job_usage_and_tech(self, job: Dict[str, Any]) -> tuple[Dict[str, Any], Dict[str, Any]]:
-        """Resolve usage_stats and technical_params with fallback to manifest on disk or content estimation."""
+        """Read recorded usage, falling back to the manifest only when missing."""
         usage = dict(job.get("usage_stats") or {})
         tech = dict(job.get("technical_params") or {})
         job_id = job.get("job_id", "")
@@ -406,15 +412,16 @@ class CostDashboard:
                     if cu and not usage:
                         cost_usd = cu.get("total_cost_usd") or cu.get("cost_usd") or cu.get("estimated_cost_usd", 0.0)
                         usage = {
-                            "total_input_tokens": cu.get("input_tokens", 0),
-                            "total_output_tokens": cu.get("output_tokens", 0),
-                            "total_thinking_tokens": cu.get("thinking_tokens", 0),
+                            **cu,
+                            "total_input_tokens": cu.get("total_input_tokens", cu.get("input_tokens", 0)),
+                            "total_output_tokens": cu.get("total_output_tokens", cu.get("output_tokens", 0)),
+                            "total_thinking_tokens": cu.get("total_thinking_tokens", cu.get("thinking_tokens", 0)),
                             "total_tokens": cu.get("total_tokens", 0),
                             "total_cost_usd": cost_usd,
                             "estimated_cost_usd": cost_usd,
-                            "total_cost_vnd": cu.get("total_cost_vnd") or cu.get("cost_vnd") or int(round(cost_usd * 26086)),
+                            "total_cost_vnd": cu.get("total_cost_vnd") or cu.get("cost_vnd") or int(round(cost_usd * exchange_rate()[0])),
                             "total_elapsed_seconds": cu.get("elapsed_seconds", 0.0),
-                            "total_calls": cu.get("total_calls", 1),
+                            "total_calls": cu.get("total_calls", 0),
                             "models_breakdown": cu.get("models_breakdown", {}),
                         }
                     ts = data.get("technical_parameters") or data.get("technical_specs")
@@ -423,49 +430,10 @@ class CostDashboard:
                 except Exception as e:
                     logger.warning(f"Error reading manifest for {job_id}: {e}")
 
-        # 2. Fallback estimation for completed jobs if no usage stats recorded
-        if not usage and job.get("status") == "complete":
-            content_path = job.get("content_path")
-            words = 300
-            if content_path and Path(content_path).exists():
-                try:
-                    text = Path(content_path).read_text(encoding="utf-8", errors="ignore")
-                    words = max(1, len(text.split()))
-                except Exception:
-                    pass
-            chunks = max(1, math.ceil(words / 900))
-            input_tokens = int(words * 1.3 + (chunks * 4500))
-            output_tokens = int(words * 1.5)
-            thinking_tokens = int(chunks * 15000)
-            total_tokens = input_tokens + output_tokens + thinking_tokens
-            cost_usd = round((input_tokens / 1_000_000 * 1.50) + ((output_tokens + thinking_tokens) / 1_000_000 * 7.50), 4)
-            cost_vnd = int(cost_usd * 26086)
-            model = job.get("model") or tech.get("model") or "gemini-3.8-flash"
-            thinking_level = job.get("thinking_level") or tech.get("thinking_level") or "high"
-
-            usage = {
-                "total_input_tokens": input_tokens,
-                "total_output_tokens": output_tokens,
-                "total_thinking_tokens": thinking_tokens,
-                "total_tokens": total_tokens,
-                "total_cost_usd": cost_usd,
-                "total_cost_vnd": cost_vnd,
-                "total_elapsed_seconds": max(10.0, chunks * 15.0),
-                "total_calls": max(1, chunks),
-                "models_breakdown": {
-                    f"{model} [thinking: {thinking_level}]": {
-                        "model": model,
-                        "thinking_level": thinking_level,
-                        "calls": max(1, chunks),
-                        "input_tokens": input_tokens,
-                        "output_tokens": output_tokens,
-                        "thinking_tokens": thinking_tokens,
-                        "total_tokens": total_tokens,
-                        "cost_usd": cost_usd,
-                        "elapsed_seconds": max(10.0, chunks * 15.0),
-                    }
-                }
-            }
+        # Missing accounting is unknown. Book length cannot reconstruct API spend.
+        if not usage:
+            return {"historical_cost_unverified": True, "pricing_unknown": True}, tech
+        usage["historical_cost_unverified"] = bool(usage.get("historical_cost_unverified") or not usage.get("pricing_version"))
 
         # 3. Ensure cost and call fields are consistently populated
         if usage:
@@ -479,18 +447,14 @@ class CostDashboard:
             usage["total_cost_usd"] = cost_usd
             usage["estimated_cost_usd"] = cost_usd
 
-            cost_vnd = usage.get("total_cost_vnd")
-            if cost_vnd is None or cost_vnd == 0:
-                cost_vnd = int(round(cost_usd * 26086))
+            cost_vnd = int(round(cost_usd * exchange_rate()[0]))
             usage["total_cost_vnd"] = cost_vnd
 
             if not usage.get("total_calls"):
                 if usage.get("models_breakdown"):
                     usage["total_calls"] = sum(b.get("calls", 0) for b in usage["models_breakdown"].values())
-                elif usage.get("total_tokens"):
-                    usage["total_calls"] = max(1, math.ceil(usage["total_tokens"] / 6000))
                 else:
-                    usage["total_calls"] = 1
+                    usage["total_calls"] = 0
 
         return usage, tech
 
@@ -516,9 +480,7 @@ class CostDashboard:
             total_tokens = usage.get("total_tokens", input_tokens + output_tokens + thinking_tokens)
 
             cost_usd = usage.get("total_cost_usd", 0.0)
-            cost_vnd = usage.get("total_cost_vnd")
-            if cost_vnd is None or cost_vnd == 0:
-                cost_vnd = int(round(cost_usd * 26086))
+            cost_vnd = int(round(cost_usd * exchange_rate()[0]))
 
             model = job.get("model") or tech_params.get("model") or "gemini-3.8-flash"
             thinking_level = job.get("thinking_level") or tech_params.get("thinking_level") or "high"
@@ -540,6 +502,9 @@ class CostDashboard:
                 model = model[len("google/"):]
 
             results.append({
+                "historical_cost_unverified": usage.get("historical_cost_unverified", True),
+                "pricing_unknown": usage.get("pricing_unknown", False),
+                "usd_to_vnd_rate": exchange_rate()[0],
                 "job_id": job.get("job_id"),
                 "filename": job.get("source_file"),
                 "status": job.get("status"),
@@ -655,7 +620,7 @@ class CostDashboard:
                 "thinking_tokens": s["thinking_tokens"],
                 "total_tokens": s["total_tokens"],
                 "cost_usd": cost_usd,
-                "cost_vnd": int(round(cost_usd * 26086)),
+                "cost_vnd": int(round(cost_usd * exchange_rate()[0])),
                 "avg_latency_seconds": avg_sec,
             })
 

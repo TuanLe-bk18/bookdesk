@@ -13,7 +13,14 @@ import {
   useCostByModel,
   useAllSettings,
 } from "@/lib/api/hooks";
-import { formatCost, formatNumber, formatDate, statusVariant } from "@/lib/utils";
+import {
+  DEFAULT_USD_TO_VND_ESTIMATE_RATE,
+  estimateVndFromUsd,
+  formatCost,
+  formatNumber,
+  formatDate,
+  statusVariant,
+} from "@/lib/utils";
 import {
   BarChart,
   Bar,
@@ -96,8 +103,8 @@ export default function DashboardPage() {
       {/* Overview Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard
-          label={t.dashboard.totalCost}
-          value={`${formatCost(overview?.total_cost_usd || 0)} (~${Math.round((overview?.total_cost_usd || 0) * 25100).toLocaleString("vi-VN")} ₫)`}
+          label="Ước tính tiêu thụ API"
+          value={`${formatCost(overview?.total_cost_usd || 0)} (~${estimateVndFromUsd(overview?.total_cost_usd, overview?.usd_to_vnd_rate).toLocaleString("vi-VN")} ₫)`}
           icon={DollarSign}
         />
         <StatCard
@@ -106,8 +113,8 @@ export default function DashboardPage() {
           icon={Cpu}
         />
         <StatCard
-          label={t.dashboard.avgCostPerCall}
-          value={`${formatCost(overview?.avg_cost_per_call || 0)}/lượt (~${Math.round((overview?.avg_cost_per_call || 0) * 25100).toLocaleString("vi-VN")} ₫)`}
+          label="Ước tính API / lượt"
+          value={`${formatCost(overview?.avg_cost_per_call || 0)}/lượt (~${estimateVndFromUsd(overview?.avg_cost_per_call, overview?.usd_to_vnd_rate).toLocaleString("vi-VN")} ₫)`}
           icon={TrendingDown}
         />
         <StatCard
@@ -116,6 +123,10 @@ export default function DashboardPage() {
           icon={Globe}
         />
       </div>
+
+      <p className="text-xs -mt-2" style={{ color: "var(--fg-tertiary)" }}>
+        Chi phí là ước tính tiêu thụ API sau giảm giá model, trước credits và thanh toán thẻ. Quy đổi VND dùng {(overview?.usd_to_vnd_rate ?? DEFAULT_USD_TO_VND_ESTIMATE_RATE).toLocaleString("vi-VN")} đ/USD, chỉ để tham khảo. {overview?.historical_cost_unverified && "Tổng có bản ghi cũ hoặc thiếu dữ liệu chưa đối soát."}
+      </p>
 
       {/* Active Jobs */}
       {activeJobs.length > 0 && (
@@ -183,7 +194,7 @@ export default function DashboardPage() {
         {/* Provider Cost Chart */}
         <Card>
           <CardHeader>
-            <h3 className="text-[15px] font-semibold">{t.dashboard.costByProvider}</h3>
+            <h3 className="text-[15px] font-semibold">Ước tính tiêu thụ API theo nhà cung cấp</h3>
           </CardHeader>
           <CardContent>
             {providerList.length > 0 ? (
@@ -232,7 +243,7 @@ export default function DashboardPage() {
           <CardHeader>
             <h3 className="text-[15px] font-semibold flex items-center gap-2">
               <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} />
-              Chi phí theo Model &amp; Thinking
+              Ước tính tiêu thụ API theo Model &amp; Thinking
             </h3>
           </CardHeader>
           <CardContent>
@@ -290,7 +301,7 @@ export default function DashboardPage() {
                     className="text-right px-5 py-3 font-medium"
                     style={{ color: "var(--fg-secondary)" }}
                   >
-                    {t.dashboard.cost}
+                    Ước tính API (USD)
                   </th>
                   <th
                     className="text-right px-5 py-3 font-medium"
@@ -373,7 +384,7 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold flex items-center gap-2">
                 <Brain className="w-4 h-4" style={{ color: "var(--color-notion-purple)" }} />
-                Chi phí theo Model &amp; Thinking Level
+                Ước tính tiêu thụ API theo Model &amp; Thinking Level
               </h3>
               <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
                 {modelCosts.length} cấu hình model
@@ -390,8 +401,8 @@ export default function DashboardPage() {
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Thinking Tokens</th>
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Output Tokens</th>
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Tổng Tokens</th>
-                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí (USD)</th>
-                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí (VND)</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Ước tính API (USD)</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Ước tính VND</th>
                 </tr>
               </thead>
               <tbody>
@@ -428,7 +439,7 @@ export default function DashboardPage() {
                       {formatCost(m.cost_usd)}
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
-                      {m.cost_vnd.toLocaleString("vi-VN")} ₫
+                      ~{estimateVndFromUsd(m.cost_usd, overview?.usd_to_vnd_rate).toLocaleString("vi-VN")} ₫
                     </td>
                   </tr>
                 ))}
@@ -445,7 +456,7 @@ export default function DashboardPage() {
             <div className="flex items-center justify-between">
               <h3 className="text-[15px] font-semibold flex items-center gap-2">
                 <FileText className="w-4 h-4" style={{ color: "var(--color-notion-blue)" }} />
-                Chi phí theo từng File đã dịch
+                Ước tính tiêu thụ API theo từng File đã dịch
               </h3>
               <span className="text-xs" style={{ color: "var(--fg-tertiary)" }}>
                 {(fileCosts || []).filter((f) => f.total_tokens > 0 || f.status === "complete" || f.status === "processing").length} tài liệu
@@ -461,8 +472,8 @@ export default function DashboardPage() {
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Input / Output</th>
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Thinking Tokens</th>
                   <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Tổng Token</th>
-                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí USD</th>
-                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Chi phí VND</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Ước tính API (USD)</th>
+                  <th className="text-right px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Ước tính VND</th>
                   <th className="text-center px-5 py-3 font-medium" style={{ color: "var(--fg-secondary)" }}>Trạng thái</th>
                 </tr>
               </thead>
@@ -497,10 +508,10 @@ export default function DashboardPage() {
                       {formatNumber(f.total_tokens)}
                     </td>
                     <td className="px-5 py-3 text-right font-medium" style={{ color: "var(--fg-primary)" }}>
-                      {formatCost(f.cost_usd)}
+                      {f.pricing_unknown ? "Chưa đủ dữ liệu" : `${formatCost(f.cost_usd)}${f.historical_cost_unverified ? " *" : ""}`}
                     </td>
                     <td className="px-5 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
-                      {f.cost_vnd.toLocaleString("vi-VN")} ₫
+                      {f.pricing_unknown ? "—" : `~${estimateVndFromUsd(f.cost_usd, f.usd_to_vnd_rate).toLocaleString("vi-VN")} ₫`}
                     </td>
                     <td className="px-5 py-3 text-center">
                       <Badge variant={statusVariant(f.status)}>{f.status}</Badge>

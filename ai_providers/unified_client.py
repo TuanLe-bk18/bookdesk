@@ -14,6 +14,9 @@ import os
 import logging
 import asyncio
 import time
+from datetime import datetime, timezone
+from uuid import uuid4
+from .cost_accounting import COST_BASIS, PRICING_VERSION, exchange_rate, normalize_usage, price_usage
 from typing import Optional, Dict, List, Any, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
@@ -53,9 +56,15 @@ class UsageStats:
     thinking_tokens: int = 0
     billing_mode: str = "api"
     project_id: str = ""
+    cached_input_tokens: int = 0
+    region: str = "global"
+    usage_missing: bool = False
+    priced_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    recorded_price: Optional[Dict] = None
+    call_id: str = field(default_factory=lambda: str(uuid4()))
 
-    # Cost per 1M tokens (input/output) - approximate rates.
-    # NOTE: keep legacy keys for back-compat; add current-family models.
+    # Legacy/non-Google estimates. Current Gemini pricing is centralized in
+    # cost_accounting.py, including caching, tiers and dated model discounts.
     COST_RATES = {
         "gpt-4o": (2.50, 10.00),
         "gpt-4o-mini": (0.15, 0.60),
@@ -69,46 +78,27 @@ class UsageStats:
         "gemini-2.0-flash-exp": (0.10, 0.40),
         "gemini-1.5-pro": (1.25, 5.00),
         "gemini-1.5-flash": (0.075, 0.30),
-        "gemini-2.5-pro": (1.25, 5.00),
-        "google/gemini-2.5-pro": (1.25, 5.00),
-        "gemini-2.5-flash": (0.15, 0.60),
-        "google/gemini-2.5-flash": (0.15, 0.60),
-        "gemini-3.5-flash-lite": (0.075, 0.30),
-        "google/gemini-3.5-flash-lite": (0.075, 0.30),
-        "gemini-3.8-flash": (1.50, 7.50),
-        "google/gemini-3.8-flash": (1.50, 7.50),
-        "gemini-3.1-pro-preview": (2.00, 12.00),
-        "google/gemini-3.1-pro-preview": (2.00, 12.00),
-        "gemini-3.7-flash": (1.50, 7.50),
-        "google/gemini-3.7-flash": (1.50, 7.50),
     }
 
     @property
-    def cost_usd(self) -> float:
-        """Estimate cost in USD including reasoning/thinking tokens"""
-        if self.billing_mode in ("free", "antigravity"):
-            return 0.0  # API spend only; AG subscription/overage credits are managed in AG.
-        model_key = self.model or ""
-        if model_key.startswith("models/"):
-            model_key = model_key[len("models/"):]
-        rates = self.COST_RATES.get(model_key)
-        if not rates and model_key.startswith("google/"):
-            rates = self.COST_RATES.get(model_key[len("google/"):])
-        if not rates:
-            for k, v in self.COST_RATES.items():
-                if k in model_key or (model_key and model_key in k):
-                    rates = v
-                    break
-        if not rates:
-            rates = (1.50, 7.50)
+    def price(self) -> Dict:
+        if self.recorded_price is not None:
+            return self.recorded_price
+        return price_usage(self.model, self.input_tokens,
+            self.output_tokens + self.thinking_tokens, self.cached_input_tokens,
+            self.billing_mode, self.region, self.priced_at, self.COST_RATES)
 
-        billed_output = max(self.output_tokens + self.thinking_tokens, self.total_tokens - self.input_tokens)
-        input_cost = (self.input_tokens / 1_000_000) * rates[0]
-        output_cost = (billed_output / 1_000_000) * rates[1]
-        return round(input_cost + output_cost, 6)
+    @property
+    def cost_usd(self) -> float:
+        return self.price["cost_usd"]
 
     def to_dict(self) -> Dict:
         return {
+            **self.price,
+            "call_id": self.call_id,
+            "priced_at": self.priced_at,
+            "usage_missing": self.usage_missing,
+            "cached_input_tokens": self.cached_input_tokens,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "thinking_tokens": self.thinking_tokens,
@@ -135,6 +125,24 @@ class CumulativeStats:
     calls_by_provider: Dict[str, int] = field(default_factory=dict)
     models_breakdown: Dict[str, Dict] = field(default_factory=dict)
 
+    total_cached_input_tokens: int = 0
+    gross_cost_usd: float = 0.0
+    model_discount_usd: float = 0.0
+    recorded_cost_usd: float = 0.0
+    historical_cost_unverified: bool = False
+    pricing_unknown: bool = False
+
+    @classmethod
+    def from_dict(cls, data):
+        from copy import deepcopy
+        result = cls()
+        for key in cls.__dataclass_fields__:
+            if key in data:
+                setattr(result, key, deepcopy(data[key]))
+        result.recorded_cost_usd = float(data.get("total_cost_usd", data.get("estimated_cost_usd", 0)) or 0)
+        result.historical_cost_unverified = bool(data.get("historical_cost_unverified") or (data and not data.get("pricing_version")))
+        return result
+
     def get(self, key: str, default: Any = None) -> Any:
         """Dict compatibility fallback for legacy callers."""
         return self.to_dict().get(key, default)
@@ -145,6 +153,12 @@ class CumulativeStats:
 
     def add(self, stats: UsageStats):
         """Add stats from a single call"""
+        price = stats.price
+        self.recorded_cost_usd += price["cost_usd"]
+        self.gross_cost_usd += price["gross_cost_usd"]
+        self.model_discount_usd += price["model_discount_usd"]
+        self.pricing_unknown |= price["pricing_unknown"] or stats.usage_missing
+        self.total_cached_input_tokens += stats.cached_input_tokens
         self.total_input_tokens += stats.input_tokens
         self.total_output_tokens += stats.output_tokens
         self.total_thinking_tokens += stats.thinking_tokens
@@ -179,24 +193,27 @@ class CumulativeStats:
         mb["output_tokens"] += stats.output_tokens
         mb["thinking_tokens"] += stats.thinking_tokens
         mb["total_tokens"] += stats.total_tokens
-        mb["cost_usd"] = round(mb["cost_usd"] + stats.cost_usd, 6)
+        mb["cost_usd"] += stats.cost_usd
+        mb["cached_input_tokens"] = mb.get("cached_input_tokens", 0) + stats.cached_input_tokens
         mb["elapsed_seconds"] = round(mb["elapsed_seconds"] + stats.elapsed_seconds, 2)
 
     def estimate_cost(self, model: Optional[str] = None) -> float:
-        """Estimate total cost including reasoning/thinking tokens."""
-        if self.models_breakdown:
-            return round(sum(m["cost_usd"] for m in self.models_breakdown.values()), 4)
-        target_model = model or "gemini-3.8-flash"
-        rates = UsageStats.COST_RATES.get(target_model, (1.50, 7.50))
-        # Non-input tokens (visible output + thinking tokens) are billed at output rate by Google Cloud
-        billed_output_tokens = max(self.total_output_tokens + self.total_thinking_tokens, self.total_tokens - self.total_input_tokens)
-        input_cost = (self.total_input_tokens / 1_000_000) * rates[0]
-        output_cost = (billed_output_tokens / 1_000_000) * rates[1]
-        return round(input_cost + output_cost, 4)
+        """Sum original per-call prices, never reprice old requests on resume."""
+        return self.recorded_cost_usd
 
     def to_dict(self) -> Dict:
         est_cost = self.estimate_cost()
+        rate, rate_source = exchange_rate()
         return {
+            "pricing_version": PRICING_VERSION,
+            "cost_basis": COST_BASIS,
+            "historical_cost_unverified": self.historical_cost_unverified,
+            "pricing_unknown": self.pricing_unknown,
+            "gross_cost_usd": self.gross_cost_usd,
+            "model_discount_usd": self.model_discount_usd,
+            "usd_to_vnd_rate": rate,
+            "usd_to_vnd_rate_source": rate_source,
+            "total_cached_input_tokens": self.total_cached_input_tokens,
             "total_input_tokens": self.total_input_tokens,
             "total_output_tokens": self.total_output_tokens,
             "total_thinking_tokens": self.total_thinking_tokens,
@@ -207,8 +224,12 @@ class CumulativeStats:
             "models_breakdown": self.models_breakdown,
             "estimated_cost_usd": est_cost,
             "total_cost_usd": est_cost,
-            "total_cost_vnd": int(round(est_cost * 26086)),
+            "total_cost_vnd": int(round(est_cost * rate)),
         }
+
+
+class UsagePersistenceError(RuntimeError):
+    """A local accounting failure must not trigger another paid provider call."""
 
 
 class AllProvidersUnavailableError(Exception):
@@ -353,6 +374,7 @@ class UnifiedLLMClient:
         model: Optional[str] = None,
         fallback_approval_callback: Optional[Any] = None,
         quota_wait_callback: Optional[Any] = None,
+        usage_callback: Optional[Any] = None,
     ):
         """
         Initialize the unified client.
@@ -364,6 +386,8 @@ class UnifiedLLMClient:
             model: Model name override for the preferred provider (optional)
             fallback_approval_callback: Optional async callback when fallback model is needed
         """
+        self._usage_persistence_failed = False
+        self.usage_callback = usage_callback
         self.preferred_provider = preferred_provider or os.environ.get("PROVIDER")
         self._user_api_key = api_key  # User-provided key
         self.thinking_level = thinking_level or os.environ.get("GEMINI_THINKING_LEVEL", "high")
@@ -568,6 +592,7 @@ class UnifiedLLMClient:
                 base_url = f"https://{self._vertex_location}-aiplatform.googleapis.com/v1beta1/projects/{self._vertex_project_id}/locations/{self._vertex_location}/endpoints/openapi"
             self._clients[provider] = AsyncOpenAI(
                 api_key=token,
+                max_retries=0,
                 base_url=base_url
             )
             return self._clients[provider]
@@ -595,6 +620,7 @@ class UnifiedLLMClient:
             from openai import AsyncOpenAI
             self._clients[provider] = AsyncOpenAI(
                 api_key=api_key,
+                max_retries=0,
                 base_url="https://generativelanguage.googleapis.com/v1beta/openai/"
             )
         else:
@@ -609,6 +635,9 @@ class UnifiedLLMClient:
         Returns:
             ProviderHealth with status and any error message
         """
+        if self._usage_persistence_failed:
+            raise UsagePersistenceError("API consumption could not be persisted")
+        start_time = time.time()
         if provider == "gemini" and self._gemini_access:
             error = self._gemini_access.readiness()
             if self._gemini_access.config.mode == "free" and self.PROVIDER_CONFIG["gemini"]["text_model"] not in self._gemini_access.config.fallback_models:
@@ -637,6 +666,10 @@ class UnifiedLLMClient:
                     max_tokens=10,
                     messages=[{"role": "user", "content": "Hi"}]
                 )
+                self._record_usage(UsageStats(
+                    input_tokens=response.usage.input_tokens, output_tokens=response.usage.output_tokens,
+                    total_tokens=response.usage.input_tokens + response.usage.output_tokens,
+                    provider=provider, model=config["text_model"], elapsed_seconds=time.time()-start_time))
                 return ProviderHealth(
                     provider=provider,
                     status=ProviderStatus.AVAILABLE,
@@ -662,12 +695,17 @@ class UnifiedLLMClient:
                             }
                         }
                 response = await client.chat.completions.create(**call_kwargs)
+                self._record_usage(UsageStats(**normalize_usage(response.usage),
+                    provider=provider, model=model, elapsed_seconds=time.time()-start_time,
+                    region=self._vertex_location if provider == "gemini" and self._use_vertex_ai else "global"))
                 return ProviderHealth(
                     provider=provider,
                     status=ProviderStatus.AVAILABLE,
                     model=config["text_model"]
                 )
 
+        except UsagePersistenceError:
+            raise
         except Exception as e:
             status = self._classify_error(e)
             return ProviderHealth(
@@ -828,6 +866,8 @@ class UnifiedLLMClient:
         Returns:
             Response object with .content attribute
         """
+        if self._usage_persistence_failed:
+            raise UsagePersistenceError("API consumption could not be persisted; restart only after fixing storage")
         if self._gemini_access and self.preferred_provider in (None, "auto", "gemini"):
             from types import SimpleNamespace
             self._current_provider, self._validated = "gemini", True
@@ -840,8 +880,10 @@ class UnifiedLLMClient:
                 thinking_tokens=result["thinking_tokens"], total_tokens=result["total_tokens"],
                 provider="gemini", model=result["model"], elapsed_seconds=time.time() - start,
                 thinking_level=kwargs.get("thinking_level") or self.thinking_level,
-                billing_mode=result["billing_mode"], project_id=result.get("project_id", ""))
-            self._cumulative_stats.add(usage)
+                billing_mode=result["billing_mode"], project_id=result.get("project_id", ""),
+                cached_input_tokens=result.get("cached_input_tokens", 0),
+                usage_missing=result.get("usage_missing", False))
+            self._record_usage(usage)
             return SimpleNamespace(content=result["content"], usage=usage,
                 truncated=result["finish_reason"] == "length", finish_reason=result["finish_reason"])
 
@@ -884,6 +926,8 @@ class UnifiedLLMClient:
                     messages, max_tokens, response_format, has_vision,
                     temperature=temperature, cache_system=cache_system, **kwargs
                 )
+            except UsagePersistenceError:
+                raise
             except Exception as e:
                 last_error = e
                 status = self._classify_error(e)
@@ -1065,7 +1109,7 @@ class UnifiedLLMClient:
                 model=model,
                 thinking_level="",
             )
-            self._cumulative_stats.add(usage)
+            self._record_usage(usage)
             logger.info(
                 f"🔢 [{provider}/{model}] Tokens: input={usage.input_tokens:,}, "
                 f"output={usage.output_tokens:,}, thinking={usage.thinking_tokens:,}, "
@@ -1134,29 +1178,16 @@ class UnifiedLLMClient:
 
             # Extract usage from OpenAI/Gemini response
             elapsed = time.time() - start_time
-            raw_input = (getattr(response.usage, "prompt_tokens", 0) or 0) if response.usage else 0
-            raw_output = (getattr(response.usage, "completion_tokens", 0) or 0) if response.usage else 0
-            raw_total = (getattr(response.usage, "total_tokens", 0) or 0) if response.usage else 0
-
-            reasoning_tokens = 0
-            if response.usage:
-                details = getattr(response.usage, "completion_tokens_details", None)
-                if details:
-                    reasoning_tokens = getattr(details, "reasoning_tokens", 0) or 0
-            if not reasoning_tokens and raw_total > (raw_input + raw_output):
-                reasoning_tokens = raw_total - raw_input - raw_output
-
+            normalized = normalize_usage(response.usage)
             usage = UsageStats(
-                input_tokens=raw_input,
-                output_tokens=raw_output,
-                thinking_tokens=reasoning_tokens,
-                total_tokens=raw_total or (raw_input + raw_output + reasoning_tokens),
+                **normalized,
+                region=self._vertex_location if provider == "gemini" and self._use_vertex_ai else "global",
                 elapsed_seconds=elapsed,
                 provider=provider,
                 model=model,
                 thinking_level=str(active_thinking_level) if provider == "gemini" else "",
             )
-            self._cumulative_stats.add(usage)
+            self._record_usage(usage)
             logger.info(
                 f"🔢 [{provider}/{model}] Tokens: input={usage.input_tokens:,}, "
                 f"output={usage.output_tokens:,}, thinking={usage.thinking_tokens:,}, "
@@ -1190,6 +1221,15 @@ class UnifiedLLMClient:
         """Get list of providers that have failed."""
         return list(self._failed_providers)
 
+    def _record_usage(self, usage):
+        self._cumulative_stats.add(usage)
+        if self.usage_callback:
+            try:
+                self.usage_callback(usage, self._cumulative_stats.to_dict())
+            except Exception as exc:
+                self._usage_persistence_failed = True
+                raise UsagePersistenceError("Unable to persist API consumption; stop this job before further calls") from exc
+
     def get_usage_stats(self) -> CumulativeStats:
         """Get cumulative usage statistics."""
         return self._cumulative_stats
@@ -1197,6 +1237,10 @@ class UnifiedLLMClient:
     def get_usage_dict(self) -> Dict:
         """Get usage statistics as a dictionary."""
         return self._cumulative_stats.to_dict()
+
+    def restore_usage_stats(self, data: Dict):
+        """Resume lifetime usage from a persisted snapshot without repricing."""
+        self._cumulative_stats = CumulativeStats.from_dict(data)
 
     def reset_usage_stats(self):
         """Reset usage statistics (call at job start)."""
