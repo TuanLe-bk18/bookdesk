@@ -29,7 +29,7 @@ export function useGeneration(
       const data = await getProgress(projectId);
       setProgress(data);
 
-      if (data.status === 'completed') {
+      if (data.status === 'completed' || data.status === 'draft') {
         setIsActive(false);
         onComplete?.();
       } else if (data.status === 'failed') {

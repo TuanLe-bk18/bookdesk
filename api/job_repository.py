@@ -455,8 +455,6 @@ class JobRepository:
         paths_to_clean = []
         if row["content_path"]:
             paths_to_clean.append(row["content_path"])
-        if row["source_file"]:
-            paths_to_clean.append(row["source_file"])
         try:
             output_paths = json.loads(row["output_paths_json"] or "{}")
             paths_to_clean.extend(output_paths.values())
@@ -467,10 +465,24 @@ class JobRepository:
             if Path(d).exists():
                 paths_to_clean.append(d)
 
+        allowed_roots = [
+            Path("uploads").resolve(),
+            Path("outputs").resolve(),
+            Path("output").resolve(),
+            Path("data/uploads").resolve(),
+            Path("data/outputs").resolve(),
+        ]
+
         for path in paths_to_clean:
             if not path:
                 continue
-            p = Path(path)
+            try:
+                p = Path(path).resolve()
+            except OSError:
+                continue
+            if not any(p.is_relative_to(root) and p != root for root in allowed_roots):
+                logger.warning("Skipping cleanup of path outside allowed directories: %s", path)
+                continue
             try:
                 if p.is_dir():
                     shutil.rmtree(p)

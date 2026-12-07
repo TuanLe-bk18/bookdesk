@@ -4,6 +4,7 @@ APS V2 API Router
 FastAPI endpoints for Claude-Native Universal Publishing.
 """
 
+import html as _html
 import logging
 from pathlib import Path
 from typing import List
@@ -22,7 +23,7 @@ from .aps_v2_models import (
 )
 from .aps_v2_service import get_v2_service
 from .rate_limiter import limiter, rate_limit_config
-from .deps import get_current_user_id
+from .deps import get_current_user_id, is_auth_required, require_admin_user_id
 from api.services.editorial_import import EditorialImportError, MAX_ARCHIVE_BYTES
 
 # Import unified client for provider validation
@@ -37,6 +38,18 @@ from ai_providers.unified_client import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v2", tags=["APS V2 - Universal Publishing"])
+public_router = APIRouter(prefix="/api/v2", tags=["APS V2 - Universal Publishing"])
+
+
+def _assert_job_access(job: dict, user_id: str) -> None:
+    """Enforce job ownership whenever owner is set and differs from caller."""
+    owner = job.get("user_id")
+    if not owner:
+        if is_auth_required():
+            raise HTTPException(status_code=403, detail="Access denied: job has no owner")
+        return
+    if owner != user_id:
+        raise HTTPException(status_code=403, detail="Access denied: this job belongs to another user")
 
 
 # ==================== PUBLISH ENDPOINTS ====================
@@ -64,6 +77,7 @@ async def publish_file(
     provider: str = Form(default="auto", description="AI provider: 'auto', 'openai', 'anthropic'"),
     model: str = Form(default="", description="Model name (e.g., 'gpt-4o', 'claude-sonnet-4-20250514')"),
     thinking_level: str = Form(default="high", description="Thinking/reasoning level: 'off', 'low', 'medium', 'high'"),
+    glossary_ids: str = Form(default="", description="Comma-separated glossary IDs to apply"),
     user_id: str = Depends(get_current_user_id),
 ):
     """
@@ -191,6 +205,7 @@ async def publish_file(
             logger.warning(f"Could not load fallback settings for job: {e}")
 
         # Create job with Vision mode and provider selection
+        parsed_glossary_ids = [g.strip() for g in glossary_ids.split(",") if g.strip()]
         job = await service.create_job(
             source_file=file.filename,
             content=content,
@@ -207,6 +222,7 @@ async def publish_file(
             provider=eff_provider,
             model=eff_model,
             thinking_level=eff_thinking or "high",
+            glossary_ids=parsed_glossary_ids or None,
             user_id=user_id,
         )
 
@@ -311,9 +327,7 @@ async def import_editorial_revision(
     job = service.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-    job_owner = job.get("user_id", "default_user")
-    if job_owner != "default_user" and job_owner != user_id:
-        raise HTTPException(status_code=403, detail="Access denied: this job belongs to another user")
+    _assert_job_access(job, user_id)
 
     chunks: list[bytes] = []
     total = 0
@@ -360,24 +374,29 @@ async def list_jobs(limit: int = 50, user_id: str = Depends(get_current_user_id)
     "/jobs",
     summary="Bulk delete V2 jobs",
 )
-async def bulk_delete_jobs(job_ids: List[str] = Body(...)):
+async def bulk_delete_jobs(
+    job_ids: List[str] = Body(...),
+    user_id: str = Depends(get_current_user_id),
+):
     """Delete multiple V2 jobs at once. Skips running jobs."""
     service = get_v2_service()
     deleted = 0
     skipped = []
     for job_id in job_ids:
         try:
+            job = service.get_job(job_id)
+            if is_auth_required() and (not job or job.get("user_id") != user_id):
+                skipped.append(job_id)
+                continue
             # Check if job is currently running — don't delete active jobs
-            job = service._jobs.get(job_id)
             if job and job.get("status") in ("pending", "running", "processing"):
                 # Cancel the task first if it exists
                 task = service._job_tasks.get(job_id)
                 if task and not task.done():
                     task.cancel()
                 # Mark as cancelled before deleting
-                if job:
-                    job["status"] = "cancelled"
-                    service._repo.save(job)
+                job["status"] = "cancelled"
+                service._repo.save(job)
 
             service._repo.delete(job_id)
             service._jobs.pop(job_id, None)
@@ -402,7 +421,7 @@ async def bulk_delete_jobs(job_ids: List[str] = Body(...)):
     responses={404: {"model": ErrorResponseV2}},
     summary="Get current running job",
 )
-async def get_current_job():
+async def get_current_job(user_id: str = Depends(get_current_user_id)):
     """
     Get the most recent running/pending job.
 
@@ -413,6 +432,8 @@ async def get_current_job():
 
     # Find running/pending job
     for job in service._jobs.values():
+        if is_auth_required() and job.get("user_id") != user_id:
+            continue
         status = job.get("status")
         if status:
             status_val = status.value if hasattr(status, 'value') else str(status)
@@ -428,7 +449,7 @@ async def get_current_job():
     responses={404: {"model": ErrorResponseV2}},
     summary="Get job status",
 )
-async def get_job(job_id: str):
+async def get_job(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Get the current status of a publishing job.
 
@@ -439,6 +460,7 @@ async def get_job(job_id: str):
     job = service.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    _assert_job_access(job, user_id)
 
     return service.get_job_response(job)
 
@@ -447,7 +469,7 @@ async def get_job(job_id: str):
     "/jobs/{job_id}/reader-content",
     summary="Get reader-friendly content for in-app ebook reader",
 )
-async def get_reader_content(job_id: str):
+async def get_reader_content(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Get LayoutDNA-structured content for the in-app ebook reader.
 
@@ -459,6 +481,7 @@ async def get_reader_content(job_id: str):
     job = service.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    _assert_job_access(job, user_id)
 
     status = job.get("status")
     status_val = status.value if hasattr(status, "value") else str(status)
@@ -639,7 +662,7 @@ def _markdown_table_to_html(md_table: str) -> str:
         # Skip separator lines like |---|---|
         if set(line.replace("|", "").replace("-", "").replace(":", "").strip()) == set():
             continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
+        cells = [_html.escape(c.strip()) for c in line.strip("|").split("|")]
         tag = "th" if i == 0 else "td"
         row = "".join(f"<{tag}>{c}</{tag}>" for c in cells)
         html_parts.append(f"<tr>{row}</tr>")
@@ -705,15 +728,15 @@ async def download_output(job_id: str, format_type: str, user_id: str = Depends(
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
     # BIZ-13: User isolation — ensure the job belongs to the requesting user
-    job_owner = job.get("user_id", "default_user")
-    if job_owner != "default_user" and job_owner != user_id:
-        raise HTTPException(status_code=403, detail="Access denied: this job belongs to another user")
+    _assert_job_access(job, user_id)
 
     # Check job is complete
-    if job["status"] != JobStatusV2.COMPLETE:
+    raw_status = job.get("status")
+    status_val = raw_status.value if hasattr(raw_status, "value") else str(raw_status)
+    if status_val not in (JobStatusV2.COMPLETE.value, "completed"):
         raise HTTPException(
             status_code=400,
-            detail=f"Job not complete. Status: {job['status'].value}"
+            detail=f"Job not complete. Status: {status_val}"
         )
 
     # Get output path
@@ -735,6 +758,8 @@ async def download_output(job_id: str, format_type: str, user_id: str = Depends(
         "epub": "application/epub+zip",
         "html": "text/html",
         "md": "text/markdown",
+        "markdown": "text/markdown",
+        "txt": "text/plain",
         "latex": "application/x-latex",
         "editorial": "application/zip",
         "manifest": "application/json",
@@ -865,13 +890,17 @@ async def _convert_on_demand(job_id: str, target_format: str, service) -> Path:
     responses={404: {"model": ErrorResponseV2}, 400: {"model": ErrorResponseV2}},
     summary="Restart a failed job",
 )
-async def restart_job(job_id: str):
+async def restart_job(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Restart a failed or cancelled publishing job.
 
     Re-processes from saved content without requiring a new upload.
     """
     service = get_v2_service()
+
+    existing = service.get_job(job_id)
+    if existing:
+        _assert_job_access(existing, user_id)
 
     job = await service.restart_job(job_id)
     if not job:
@@ -889,7 +918,7 @@ async def restart_job(job_id: str):
     responses={404: {"model": ErrorResponseV2}},
     summary="Cancel a running job",
 )
-async def cancel_job(job_id: str):
+async def cancel_job(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Cancel a running publishing job.
     """
@@ -898,6 +927,7 @@ async def cancel_job(job_id: str):
     job = service.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    _assert_job_access(job, user_id)
 
     success = await service.cancel_job(job_id)
 
@@ -919,6 +949,7 @@ async def cancel_job(job_id: str):
 async def handle_fallback_decision(
     job_id: str,
     decision: FallbackDecisionRequest,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Approve, retry, or cancel a job awaiting fallback model approval.
@@ -927,6 +958,7 @@ async def handle_fallback_decision(
     job = service.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    _assert_job_access(job, user_id)
 
     success = await service.submit_fallback_decision(
         job_id=job_id,
@@ -989,7 +1021,7 @@ async def get_profile_detail(profile_id: str):
     "/cache",
     summary="Clear all cache",
 )
-async def clear_all_cache():
+async def clear_all_cache(_: str = Depends(require_admin_user_id)):
     """
     Clear all cached jobs and output files.
 
@@ -1009,11 +1041,16 @@ async def clear_all_cache():
     "/cache/{job_id}",
     summary="Clear specific job cache",
 )
-async def clear_job_cache(job_id: str):
+async def clear_job_cache(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Clear a specific job from cache.
     """
     service = get_v2_service()
+    job = service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    _assert_job_access(job, user_id)
+
     success = service.clear_job(job_id)
 
     if success:
@@ -1036,7 +1073,7 @@ async def get_cache_stats():
 
 # ==================== HEALTH ====================
 
-@router.get(
+@public_router.get(
     "/health",
     response_model=HealthResponseV2,
     summary="Health check",

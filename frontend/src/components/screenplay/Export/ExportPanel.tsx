@@ -15,9 +15,10 @@ interface ExportPanelProps {
 }
 
 export function ExportPanel({ project }: ExportPanelProps) {
+  const finalVideo = project.final_video || project.output_files?.video_final;
   const hasScreenplay = project.current_phase >= 2;
   const hasStoryboard = project.current_phase >= 3;
-  const hasVideo = project.current_phase >= 4 && !!project.final_video;
+  const hasVideo = project.current_phase >= 4 && !!finalVideo;
 
   return (
     <div className="screenplay-export-panel">

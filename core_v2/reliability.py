@@ -71,6 +71,10 @@ def is_transient_error(exc: BaseException) -> bool:
     should not be retried). Unknown errors default to transient=True so a flaky
     provider gets a couple of retries rather than instantly corrupting output.
     """
+    from ai_providers.unified_client import UsagePersistenceError
+    if isinstance(exc, UsagePersistenceError):
+        return False
+
     msg = str(exc).lower()
     if any(m in msg for m in _PERMANENT_MARKERS):
         return False

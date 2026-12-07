@@ -5,6 +5,7 @@ Extracted from api/routes/job_outputs.py — pure file I/O helpers,
 path resolution, traversal protection.  No FastAPI or HTTP concerns.
 """
 import re
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -15,22 +16,58 @@ logger = get_logger(__name__)
 # Project root — computed once at module load
 PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
 
+_SAFE_PROJECT_SUBDIRS = (
+    PROJECT_ROOT / "uploads",
+    PROJECT_ROOT / "outputs",
+    PROJECT_ROOT / "output",
+    PROJECT_ROOT / "input",
+    PROJECT_ROOT / "data" / "uploads",
+    PROJECT_ROOT / "data" / "outputs",
+    PROJECT_ROOT / "tests",
+)
 
-def resolve_output_path(output_file: str) -> Path:
-    """Resolve a job's output_file string to an absolute Path.
 
-    Handles both absolute and relative (to project root) paths.
+def _is_sensitive_path(p: Path) -> bool:
+    name = p.name.lower()
+    if name.startswith(".env") or name.endswith(".env") or name == ".encryption_key":
+        return True
+    if name.endswith((".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3")):
+        return True
+    if name in ("settings.json", "sessions.json"):
+        return True
+    return False
 
-    Args:
-        output_file: Raw output_file value from the job record.
 
-    Returns:
-        Resolved absolute Path.
-    """
-    p = Path(output_file)
+def validate_job_file_path(file_path: str) -> Path:
+    """Validate that a V1 job input/output path resides inside safe workspace or temp dirs."""
+    if not file_path or "\x00" in file_path:
+        raise ValueError("Invalid file path")
+    p = Path(file_path)
     if not p.is_absolute():
         p = PROJECT_ROOT / p
-    return p.resolve()
+    p = p.resolve()
+
+    if _is_sensitive_path(p):
+        raise ValueError("Access denied: sensitive file cannot be used as job path")
+
+    if p.is_relative_to(PROJECT_ROOT):
+        if any(p.is_relative_to(sub.resolve()) for sub in _SAFE_PROJECT_SUBDIRS):
+            return p
+        raise ValueError("Access denied: path must reside inside uploads/outputs directories")
+
+    temp_roots = [Path(tempfile.gettempdir()).resolve()]
+    posix_tmp = Path("/tmp")
+    if posix_tmp.exists():
+        temp_roots.append(posix_tmp.resolve())
+    if any(p.is_relative_to(tr) for tr in temp_roots):
+        return p
+
+    raise ValueError("Access denied: path outside allowed directories")
+
+
+def resolve_output_path(output_file: str) -> Path:
+    """Resolve a job's output_file string to a validated absolute Path."""
+    return validate_job_file_path(output_file)
 
 
 def validate_project_path(file_path: str) -> Path:
@@ -50,7 +87,7 @@ def validate_project_path(file_path: str) -> Path:
         p = PROJECT_ROOT / p
     p = p.resolve()
 
-    if not str(p).startswith(str(PROJECT_ROOT)):
+    if not p.is_relative_to(PROJECT_ROOT):
         raise ValueError("Access denied: path outside project directory")
     return p
 

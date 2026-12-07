@@ -265,11 +265,12 @@ def _ensure_toc_line():
 
 
 class _PdfRenderer:
-    def __init__(self, ast: DocumentAST, faces: dict):
+    def __init__(self, ast: DocumentAST, faces: dict, allowed_asset_dir: Optional[Path] = None):
         from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_LEFT, TA_RIGHT
         from reportlab.lib.styles import ParagraphStyle
 
         self.ast = ast
+        self.allowed_asset_dir = Path(allowed_asset_dir).resolve() if allowed_asset_dir is not None else None
         s = ast.styles
         align_map = {"justify": TA_JUSTIFY, "left": TA_LEFT, "right": TA_RIGHT, "center": TA_CENTER}
 
@@ -424,11 +425,16 @@ class _PdfRenderer:
         added = False
 
         def _scaled(image) -> None:
-            max_w = 400.0
-            if image.drawWidth > max_w:
-                ratio = max_w / image.drawWidth
-                image.drawWidth *= ratio
-                image.drawHeight *= ratio
+            from reportlab.lib.units import mm as _mm
+            md = self.ast.metadata
+            avail_w = max(72.0, (md.page_width_mm - md.margin_left_mm - md.margin_right_mm) * _mm - 12.0)
+            avail_h = max(72.0, (md.page_height_mm - md.margin_top_mm - md.margin_bottom_mm) * _mm - 48.0)
+            w = float(getattr(image, "drawWidth", 0) or 0)
+            h = float(getattr(image, "drawHeight", 0) or 0)
+            if w > 0 and h > 0:
+                ratio = min(1.0, avail_w / w, avail_h / h)
+                image.drawWidth = w * ratio
+                image.drawHeight = h * ratio
             out.append(image)
 
         if block.image_bytes:
@@ -442,9 +448,15 @@ class _PdfRenderer:
 
         if not added:
             try:
-                if ref and not ref.startswith(("embedded", "/word/")) and Path(ref).is_file():
-                    _scaled(Image(ref))
-                    added = True
+                if (
+                    ref
+                    and not ref.startswith(("embedded", "/word/"))
+                    and self.allowed_asset_dir is not None
+                ):
+                    ref_path = Path(ref).resolve()
+                    if ref_path.is_relative_to(self.allowed_asset_dir) and ref_path.is_file():
+                        _scaled(Image(str(ref_path)))
+                        added = True
             except Exception as e:
                 logger.warning("PDF figure add failed (%s): %s", ref, e)
         if not added:
@@ -544,6 +556,7 @@ def render_pdf_from_ast(
     toc: bool = False,
     header_footer: bool = False,
     cover_template: Optional[str] = None,
+    allowed_asset_dir: Optional[Path] = None,
 ) -> None:
     """Render a DocumentAST to a PDF file.
 
@@ -576,6 +589,7 @@ def render_pdf_from_ast(
                 render_pdf_from_ast(
                     ast, body, title=title, template=template,
                     title_page=False, toc=toc, header_footer=header_footer,
+                    allowed_asset_dir=allowed_asset_dir,
                 )
                 _covers.render_cover_pdf(cover_template, ast.metadata, cover, title=title)
                 writer = pypdf.PdfWriter()
@@ -599,7 +613,7 @@ def render_pdf_from_ast(
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     faces = _ensure_fonts()
-    renderer = _PdfRenderer(ast, faces)
+    renderer = _PdfRenderer(ast, faces, allowed_asset_dir=allowed_asset_dir)
     md = ast.metadata
 
     doc_cls = _toc_doc_template_cls() if toc else SimpleDocTemplate

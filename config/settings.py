@@ -334,8 +334,15 @@ class Settings(BaseSettings):
             "changeme",
         ]
 
+        self.security_mode = (self.security_mode or "").strip().lower()
+
         if self.security_mode == "production":
             errors = []
+
+            if os.getenv("ADMIN_DEFAULT_PASSWORD") == "admin123456":
+                errors.append(
+                    "ADMIN_DEFAULT_PASSWORD must not be set to the default password in production!"
+                )
 
             # Check session secret
             if self.session_secret in insecure_secrets:
@@ -417,6 +424,10 @@ class Settings(BaseSettings):
                     "Set SESSION_SECRET and CSRF_SECRET_KEY env vars for production.",
                     UserWarning
                 )
+        else:
+            raise ValueError(
+                f"Invalid SECURITY_MODE={self.security_mode!r}; must be 'development', 'internal', or 'production'."
+            )
 
     def get_cors_origins(self) -> list:
         """Get CORS origins as a list. Falls back to dev defaults if empty."""

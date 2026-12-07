@@ -29,12 +29,20 @@ export function SceneList({
               {scene.scene_number}
             </span>
             <div className="screenplay-scene-item-info">
-              <span className="screenplay-scene-item-slug">
-                {scene.heading.int_ext}. {scene.heading.location}
-              </span>
-              <span className="screenplay-scene-item-time">
-                {scene.heading.time}
-              </span>
+              {typeof scene.heading === "string" ? (
+                <span className="screenplay-scene-item-slug">
+                  {scene.heading}
+                </span>
+              ) : (
+                <>
+                  <span className="screenplay-scene-item-slug">
+                    {scene.heading.int_ext}. {scene.heading.location}
+                  </span>
+                  <span className="screenplay-scene-item-time">
+                    {scene.heading.time}
+                  </span>
+                </>
+              )}
             </div>
           </button>
         ))}

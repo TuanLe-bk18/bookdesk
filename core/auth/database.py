@@ -11,6 +11,7 @@ Provides persistent storage for users with proper indexing.
 import sqlite3
 import json
 import logging
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional, List
@@ -34,12 +35,14 @@ class UserDatabase:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = None
+        self._lock = threading.RLock()
         self._init_database()
 
     def _init_database(self):
         """Initialize database schema."""
-        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=30.0)
         self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA busy_timeout=30000")
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.row_factory = sqlite3.Row
 
@@ -105,12 +108,13 @@ class UserDatabase:
     @contextmanager
     def _transaction(self):
         """Context manager for atomic database operations with rollback on error."""
-        try:
-            yield self.conn.cursor()
-            self.conn.commit()
-        except Exception:
-            self.conn.rollback()
-            raise
+        with self._lock:
+            try:
+                yield self.conn.cursor()
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
 
     # ========================================================================
     # User CRUD Operations

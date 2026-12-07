@@ -190,6 +190,7 @@ class VisionReader:
         dpi: int = 150,
         max_pages: Optional[int] = None,
         progress_callback: Optional[Callable] = None,
+        prompt_override: Optional[str] = None,
     ) -> VisionDocument:
         """
         Read PDF using Claude Vision
@@ -214,43 +215,42 @@ class VisionReader:
         pdf_path = Path(pdf_path)
         logger.info(f"[Vision] Reading PDF: {pdf_path.name}")
 
-        # Open PDF
-        doc = fitz.open(str(pdf_path))
-        total_pages = len(doc)
-
-        if max_pages:
-            total_pages = min(total_pages, max_pages)
-
-        logger.info(f"[Vision] Processing {total_pages} pages at {dpi} DPI")
-
-        # Process each page with Vision
+        # Open PDF (guaranteed close via context manager)
         pages = []
-        for page_num in range(total_pages):
-            if progress_callback:
-                progress_callback(page_num + 1, total_pages)
+        with fitz.open(str(pdf_path)) as doc:
+            total_pages = len(doc)
 
-            page = doc[page_num]
+            if max_pages:
+                total_pages = min(total_pages, max_pages)
 
-            # Render page to image
-            mat = fitz.Matrix(dpi / 72, dpi / 72)  # Scale matrix
-            pix = page.get_pixmap(matrix=mat)
-            img_bytes = pix.tobytes("png")
+            logger.info(f"[Vision] Processing {total_pages} pages at {dpi} DPI")
 
-            # Claude reads the page
-            page_content = await self._read_page_image(
-                img_bytes,
-                page_num + 1,
-                total_pages
-            )
+            # Process each page with Vision
+            for page_num in range(total_pages):
+                if progress_callback:
+                    progress_callback(page_num + 1, total_pages)
 
-            pages.append(page_content)
-            logger.info(f"[Vision] Page {page_num + 1}/{total_pages} complete ({len(page_content.content)} chars)")
+                page = doc[page_num]
 
-            # Small delay to avoid rate limits
-            if page_num < total_pages - 1:
-                await asyncio.sleep(1)
+                # Render page to image
+                mat = fitz.Matrix(dpi / 72, dpi / 72)  # Scale matrix
+                pix = page.get_pixmap(matrix=mat)
+                img_bytes = pix.tobytes("png")
 
-        doc.close()
+                # Claude reads the page
+                page_content = await self._read_page_image(
+                    img_bytes,
+                    page_num + 1,
+                    total_pages,
+                    prompt_override=prompt_override,
+                )
+
+                pages.append(page_content)
+                logger.info(f"[Vision] Page {page_num + 1}/{total_pages} complete ({len(page_content.content)} chars)")
+
+                # Small delay to avoid rate limits
+                if page_num < total_pages - 1:
+                    await asyncio.sleep(1)
 
         return VisionDocument(
             source_file=pdf_path.name,
@@ -348,16 +348,13 @@ class VisionReader:
         """
         from .prompts import NOVEL_PAGE_READING_PROMPT
 
-        # Store original prompt
-        original_prompt = self._current_prompt
-
-        # Override with novel prompt
-        self._current_prompt = NOVEL_PAGE_READING_PROMPT
-
-        try:
-            return await self.read_pdf(pdf_path, dpi, max_pages, progress_callback)
-        finally:
-            self._current_prompt = original_prompt
+        return await self.read_pdf(
+            pdf_path,
+            dpi,
+            max_pages,
+            progress_callback,
+            prompt_override=NOVEL_PAGE_READING_PROMPT,
+        )
 
     async def read_pdf_business(
         self,
@@ -382,13 +379,13 @@ class VisionReader:
         """
         from .prompts import BUSINESS_PAGE_READING_PROMPT
 
-        # Override with business prompt
-        self._current_prompt = BUSINESS_PAGE_READING_PROMPT
-
-        try:
-            return await self.read_pdf(pdf_path, dpi, max_pages, progress_callback)
-        finally:
-            self._current_prompt = None
+        return await self.read_pdf(
+            pdf_path,
+            dpi,
+            max_pages,
+            progress_callback,
+            prompt_override=BUSINESS_PAGE_READING_PROMPT,
+        )
 
     async def _read_page_image(
         self,
@@ -396,6 +393,7 @@ class VisionReader:
         page_num: int,
         total_pages: int,
         media_type: str = "image/png",
+        prompt_override: Optional[str] = None,
     ) -> PageContent:
         """
         Have Claude read a single page image
@@ -412,39 +410,55 @@ class VisionReader:
         # Encode image
         img_base64 = base64.b64encode(img_bytes).decode('utf-8')
 
-        # Use current prompt (may be overridden for novel/business reading)
-        prompt = self._current_prompt if self._current_prompt else PAGE_READING_PROMPT
+        # Use explicit prompt_override first, avoiding shared-state races
+        prompt = prompt_override or self._current_prompt or PAGE_READING_PROMPT
         if total_pages > 1:
             prompt += f"\n\nThis is page {page_num} of {total_pages}."
 
-        # Call Claude Vision
-        try:
-            response = await self.llm_client.chat(
-                messages=[{
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": media_type,
-                                "data": img_base64,
+        # Call Claude Vision with bounded transient retries; never silently inject placeholder text
+        from .reliability import is_transient_error, backoff_delay
+        max_attempts = 3
+        last_err: Optional[Exception] = None
+        content = ""
+        for attempt in range(max_attempts):
+            try:
+                response = await self.llm_client.chat(
+                    messages=[{
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": media_type,
+                                    "data": img_base64,
+                                }
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt,
                             }
-                        },
-                        {
-                            "type": "text",
-                            "text": prompt,
-                        }
-                    ]
-                }],
-                max_tokens=self.max_tokens,
-            )
+                        ]
+                    }],
+                    max_tokens=self.max_tokens,
+                )
 
-            content = response.content.strip()
+                content = response.content.strip()
+                last_err = None
+                break
 
-        except Exception as e:
-            logger.error(f"[Vision] Page {page_num} failed: {e}")
-            content = f"[VISION ERROR: Page {page_num}]"
+            except Exception as e:
+                from ai_providers.unified_client import UsagePersistenceError
+                if isinstance(e, UsagePersistenceError):
+                    raise
+                last_err = e
+                if is_transient_error(e) and attempt < max_attempts - 1:
+                    await asyncio.sleep(backoff_delay(attempt, base=1.5, cap=10.0))
+                    continue
+                logger.error(f"[Vision] Page {page_num} failed: {e}")
+                raise RuntimeError(f"Vision reading failed on page {page_num}: {e}") from e
+        if last_err is not None:
+            raise RuntimeError(f"Vision reading failed on page {page_num}: {last_err}") from last_err
 
         # Detect content features
         has_formulas = '$' in content or '\\' in content

@@ -159,8 +159,9 @@ export function useCancelJob() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) => jobs.cancel(jobId),
-    onSuccess: () => {
+    onSuccess: (_, jobId) => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["job", jobId] });
     },
   });
 }
@@ -169,8 +170,9 @@ export function useRestartJob() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (jobId: string) => jobs.restart(jobId),
-    onSuccess: () => {
+    onSuccess: (_, jobId) => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["job", jobId] });
     },
   });
 }

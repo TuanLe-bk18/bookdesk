@@ -51,7 +51,7 @@ def _rich_ast(png_path) -> DocumentAST:
 
 def test_docx_roundtrip_keeps_all_content(tmp_path):
     out = tmp_path / "o.docx"
-    render_docx_from_ast(_rich_ast(_png(tmp_path)), out)
+    render_docx_from_ast(_rich_ast(_png(tmp_path)), out, allowed_asset_dir=tmp_path)
 
     d = Document(str(out))
     text = "\n".join(p.text for p in d.paragraphs)

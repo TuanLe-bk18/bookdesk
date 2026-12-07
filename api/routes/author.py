@@ -1039,8 +1039,14 @@ async def export_book(request: ExportBookRequest):
         if not project.chapters:
             raise HTTPException(status_code=400, detail="No chapters to export")
 
-        # Create export directory
-        export_dir = Path("data/exports") / request.author_id
+        # Create export directory (prevent path traversal via author_id)
+        import re as _re
+        if not _re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request.author_id or ""):
+            raise HTTPException(status_code=400, detail="Invalid author_id")
+        exports_root = Path("data/exports").resolve()
+        export_dir = (exports_root / request.author_id).resolve()
+        if not export_dir.is_relative_to(exports_root) or export_dir == exports_root:
+            raise HTTPException(status_code=403, detail="Access denied: invalid export directory")
         export_dir.mkdir(parents=True, exist_ok=True)
 
         # Generate filename
@@ -1198,7 +1204,10 @@ async def parse_draft(request: ParseDraftRequest):
     Returns structured chapter data for review before import.
     """
     try:
-        file_path = Path(request.file_path)
+        allowed_roots = [Path("data/author_uploads").resolve(), Path("uploads").resolve()]
+        file_path = Path(request.file_path).resolve()
+        if not any(file_path.is_relative_to(root) and file_path != root for root in allowed_roots):
+            raise HTTPException(status_code=403, detail="Access denied: draft path must reside inside uploads directory")
 
         if not file_path.exists():
             raise HTTPException(status_code=404, detail="Upload file not found")
@@ -1277,7 +1286,10 @@ async def import_draft(request: ImportDraftRequest):
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
 
-        file_path = Path(request.file_path)
+        allowed_roots = [Path("data/author_uploads").resolve(), Path("uploads").resolve()]
+        file_path = Path(request.file_path).resolve()
+        if not any(file_path.is_relative_to(root) and file_path != root for root in allowed_roots):
+            raise HTTPException(status_code=403, detail="Access denied: draft path must reside inside uploads directory")
         if not file_path.exists():
             raise HTTPException(status_code=404, detail="Upload file not found")
 
@@ -1411,6 +1423,7 @@ async def run_consistency_check(request: RunConsistencyCheckRequest):
     - World building inconsistencies
     """
     try:
+        engine = get_engine()
         # Get project
         project = engine.get_project(
             author_id=request.author_id,
@@ -1477,6 +1490,7 @@ async def get_consistency_summary(author_id: str, project_id: str):
     Get quick consistency summary (issue counts by type)
     """
     try:
+        engine = get_engine()
         # Get project
         project = engine.get_project(
             author_id=author_id,

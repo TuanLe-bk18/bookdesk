@@ -1046,6 +1046,6 @@ export const OUTPUT_FORMATS = [
   { value: "docx", label: "Word (.docx)" },
   { value: "pdf", label: "PDF (.pdf)" },
   { value: "epub", label: "EPUB (.epub)" },
-  { value: "markdown", label: "Markdown (.md)" },
+  { value: "md", label: "Markdown (.md)" },
   { value: "txt", label: "Plain Text (.txt)" },
 ];

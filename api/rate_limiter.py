@@ -157,10 +157,11 @@ def get_user_identifier(request: Request) -> str:
     if hasattr(request.state, "user") and request.state.user:
         return f"user:{request.state.user.id}"
 
-    # Try API key from header
-    if api_key := request.headers.get("X-API-Key"):
-        # Use first 8 chars of API key as identifier
-        return f"api:{api_key[:8]}"
+    # Only key on a verified API key attached to request.state, never unverified headers
+    if hasattr(request.state, "api_key") and request.state.api_key:
+        key_id = getattr(request.state.api_key, "id", None) or getattr(request.state.api_key, "user_id", None)
+        if key_id is not None:
+            return f"api:{key_id}"
 
     # Fallback to IP address
     return get_remote_address(request)

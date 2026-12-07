@@ -205,7 +205,10 @@ class QualityVerifier:
                 raise ValueError("invalid review")
             return result
 
-        except Exception:
+        except Exception as exc:
+            from ai_providers.unified_client import UsagePersistenceError
+            if isinstance(exc, UsagePersistenceError):
+                raise
             return {
                 "status": "unverified",
                 "issues": ["Verification unavailable or invalid; quality not established"],

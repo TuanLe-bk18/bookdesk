@@ -6,7 +6,7 @@ import { PenTool, Eye, Upload, FileText, Check, ChevronDown, ChevronRight } from
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { useLocale } from "@/lib/i18n";
-import { useCreateBookV2, useBookV2StructurePreview, useUploadDraftV2, useAnalyzeDraftV2 } from "@/lib/api/hooks";
+import { useCreateBookV2, useBookV2StructurePreview, useAnalyzeDraftV2 } from "@/lib/api/hooks";
 import { SUPPORTED_LANGUAGES } from "@/lib/api/types";
 import type { BookV2Genre, BookV2OutputFormat, DraftAnalysisResponse } from "@/lib/api/types";
 import { StructurePreview } from "./structure-preview";
@@ -37,7 +37,6 @@ export function BookCreateForm() {
   const router = useRouter();
   const { t } = useLocale();
   const createBook = useCreateBookV2();
-  const uploadDraft = useUploadDraftV2();
   const analyzeDraft = useAnalyzeDraftV2();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -78,13 +77,10 @@ export function BookCreateForm() {
     if (!file) return;
 
     try {
-      // Upload the file
-      const uploadResult = await uploadDraft.mutateAsync(file);
-      setDraftFileId(uploadResult.file_id);
-      setDraftFileName(uploadResult.filename);
-
-      // Analyze the draft
+      // Analyze-draft stores the draft once and returns file_id + breakdown
       const analysis = await analyzeDraft.mutateAsync(file);
+      setDraftFileId(analysis.file_id);
+      setDraftFileName(analysis.filename);
       setDraftAnalysis(analysis);
     } catch {
       // Error handled by mutation state
@@ -205,7 +201,7 @@ export function BookCreateForm() {
                   variant="secondary"
                   size="sm"
                   onClick={() => fileInputRef.current?.click()}
-                  loading={uploadDraft.isPending || analyzeDraft.isPending}
+                  loading={analyzeDraft.isPending}
                 >
                   <Upload className="w-4 h-4 mr-1.5" strokeWidth={1.5} />
                   {t.writeV2.chooseDraftFile}
@@ -222,9 +218,9 @@ export function BookCreateForm() {
                 )}
               </div>
 
-              {(uploadDraft.isError || analyzeDraft.isError) && (
+              {analyzeDraft.isError && (
                 <p className="text-xs mt-1" style={{ color: "var(--color-notion-red)" }}>
-                  {((uploadDraft.error || analyzeDraft.error) as Error)?.message}
+                  {(analyzeDraft.error as Error)?.message}
                 </p>
               )}
 

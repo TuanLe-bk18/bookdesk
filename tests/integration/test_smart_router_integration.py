@@ -5,7 +5,19 @@ from core_v2.batch_processor import BatchProcessor
 from core_v2.router.types import ProcessingPipeline, DocumentComplexity
 
 @pytest.mark.asyncio
-async def test_smart_router_integration():
+async def test_smart_router_integration(tmp_path):
+    from docx import Document
+
+    def _make_docx(name: str, text: str) -> str:
+        p = tmp_path / name
+        doc = Document()
+        doc.add_paragraph(text)
+        doc.save(str(p))
+        return str(p)
+
+    math_path = _make_docx("math.docx", "Theorem 1: x^2 + y^2 = z^2")
+    simple_path = _make_docx("simple.docx", "Simple plain paragraph without formulas.")
+
     # Setup
     mock_publisher = Mock()
     mock_publisher.publish = AsyncMock()
@@ -24,7 +36,7 @@ async def test_smart_router_integration():
     )
     
     batch = processor.create_batch(
-        files=[("math.docx", "/path/to/math.docx")],
+        files=[("math.docx", math_path)],
         use_vision=True  # Batch allow vision
     )
     
@@ -42,7 +54,7 @@ async def test_smart_router_integration():
     )
     
     batch_simple = processor.create_batch(
-        files=[("simple.docx", "/path/to/simple.docx")],
+        files=[("simple.docx", simple_path)],
         use_vision=True  # Batch still allows vision/auto
     )
     

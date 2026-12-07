@@ -410,13 +410,13 @@ class JobQueue:
 
     def get_next_job(self) -> Optional[TranslationJob]:
         """
-        Get next job to process based on priority and FIFO
+        Get next job to process based on priority and FIFO atomically.
 
         Returns:
             Next job or None if queue is empty
         """
         with self._backend.connection() as conn:
-            # Get highest priority pending/retrying job (NOT queued - prevents race condition)
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("""
                 SELECT * FROM jobs
                 WHERE status IN ('pending', 'retrying')
@@ -425,14 +425,18 @@ class JobQueue:
                 LIMIT 1
             """, (time.time(),)).fetchone()
 
-        if row:
-            job = self._row_to_job(row)
-            # Mark as queued immediately to prevent race condition
-            job.status = JobStatus.QUEUED
-            self.update_job(job)
-            return job
+            if not row:
+                return None
 
-        return None
+            job = self._row_to_job(row)
+            now = time.time()
+            job.status = JobStatus.QUEUED
+            job.updated_at = now
+            conn.execute(
+                "UPDATE jobs SET status = ?, updated_at = ? WHERE job_id = ?",
+                (JobStatus.QUEUED, now, job.job_id),
+            )
+            return job
 
     def list_jobs(
         self,

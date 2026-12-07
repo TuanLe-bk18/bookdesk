@@ -56,6 +56,7 @@ COPY ai_providers/ ./ai_providers/
 COPY config/ ./config/
 COPY beautification/ ./beautification/
 COPY glossary/ ./glossary/
+COPY assets/ ./assets/
 # No `COPY ui/` — the web UI is a separate Next.js app under `frontend/`,
 # built and deployed independently. This image is the API backend only.
 
@@ -63,7 +64,7 @@ COPY glossary/ ./glossary/
 RUN mkdir -p data/uploads data/outputs data/cache data/checkpoints \
     data/translation_memory data/usage data/errors data/glossary \
     data/input data/output data/temp data/logs data/analytics \
-    outputs backups \
+    outputs uploads backups \
     && chown -R appuser:appuser /app
 
 USER appuser

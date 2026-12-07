@@ -140,7 +140,10 @@ class BookContext:
                     raise ValueError("Context evidence missing")
                 if digest([CONTEXT_PROMPT, source, identity()]) == key:
                     atomic_json(path, data)
-            except Exception:
+            except Exception as exc:
+                from ai_providers.unified_client import UsagePersistenceError
+                if isinstance(exc, UsagePersistenceError):
+                    raise
                 self.unverified.append(i)
             if progress:
                 progress((i + 1) / len(self.sources))

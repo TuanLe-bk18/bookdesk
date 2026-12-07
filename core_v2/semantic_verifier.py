@@ -89,7 +89,10 @@ async def verify_chunk(
         if getattr(response, "truncated", False):
             return SemanticVerdict()
         return _parse_verdict(response.content)
-    except Exception:
+    except Exception as exc:
+        from ai_providers.unified_client import UsagePersistenceError
+        if isinstance(exc, UsagePersistenceError):
+            raise
         logger.warning("Semantic check unavailable; translation remains unverified")
         return SemanticVerdict()
 

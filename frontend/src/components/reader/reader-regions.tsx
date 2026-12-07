@@ -112,8 +112,34 @@ function TextRegion({ region }: { region: ReaderRegion }) {
   );
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function parseTableRows(html: string): { isHeader: boolean; cells: string[] }[] {
+  const rows: { isHeader: boolean; cells: string[] }[] = [];
+  const rowMatches = html.match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) || [];
+  for (const rowHtml of rowMatches) {
+    const isHeader = /<th[\s>]/i.test(rowHtml);
+    const cellMatches = rowHtml.match(/<t[hd][^>]*>[\s\S]*?<\/t[hd]>/gi) || [];
+    const cells = cellMatches.map((cell) =>
+      decodeHtmlEntities(cell.replace(/<[^>]+>/g, "").trim()),
+    );
+    if (cells.length > 0) {
+      rows.push({ isHeader, cells });
+    }
+  }
+  return rows;
+}
+
 function TableRegion({ region }: { region: ReaderRegion }) {
   if (!region.html) return null;
+  const rows = parseTableRows(region.html);
 
   return (
     <figure className="my-[1.2em] overflow-x-auto">
@@ -128,8 +154,27 @@ function TableRegion({ region }: { region: ReaderRegion }) {
           borderRadius: "var(--radius-md)",
           border: "1px solid rgba(128,128,128,0.15)",
         }}
-        dangerouslySetInnerHTML={{ __html: region.html }}
-      />
+      >
+        {rows.length > 0 ? (
+          <table>
+            <tbody>
+              {rows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {row.cells.map((cell, cIdx) =>
+                    row.isHeader ? (
+                      <th key={cIdx}>{cell}</th>
+                    ) : (
+                      <td key={cIdx}>{cell}</td>
+                    ),
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <pre className="p-3 text-xs whitespace-pre-wrap">{region.content}</pre>
+        )}
+      </div>
     </figure>
   );
 }

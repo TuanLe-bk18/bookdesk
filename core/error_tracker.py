@@ -276,6 +276,16 @@ class ErrorTracker:
                 WHERE id = ?
             """, (time.time(), resolution_notes, error_id))
 
+    def unresolve_error(self, error_id: int) -> bool:
+        """Mark error as unresolved (reopen)."""
+        with self._backend.connection() as conn:
+            cursor = conn.execute("""
+                UPDATE errors
+                SET resolved = 0, resolved_at = NULL, resolution_notes = ''
+                WHERE id = ?
+            """, (error_id,))
+            return cursor.rowcount > 0
+
     def get_statistics(self, time_window_hours: int = 24) -> Dict[str, Any]:
         """Get error statistics for a time window."""
         cutoff_time = time.time() - (time_window_hours * 3600)

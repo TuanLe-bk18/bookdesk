@@ -335,6 +335,7 @@ class UniversalPublisher:
         output_dir: Path = Path("output"),
         enable_verification: bool = True,
         concurrency: int = int(os.environ.get("PUBLISHER_CONCURRENCY", "3")),
+        glossary_ids: Optional[List[str]] = None,
     ):
         """
         Args:
@@ -374,9 +375,12 @@ class UniversalPublisher:
         # prompt so proper nouns / key terms stay consistent across chunks.
         self.auto_glossary_enabled = bool(_cfg("translation_auto_glossary_enabled", True))
         self.glossary_max_terms = int(_cfg("translation_glossary_max_terms", 80))
-        self.glossary_ids = [
-            s.strip() for s in str(_cfg("translation_glossary_ids", "")).split(",") if s.strip()
-        ]
+        if glossary_ids is not None:
+            self.glossary_ids = [str(s).strip() for s in glossary_ids if str(s).strip()]
+        else:
+            self.glossary_ids = [
+                s.strip() for s in str(_cfg("translation_glossary_ids", "")).split(",") if s.strip()
+            ]
         self._active_ledger = None  # set per-job in publish()
         self._book_context = None
 
@@ -540,9 +544,22 @@ class UniversalPublisher:
 
         try:
             # Check if source_text is a PDF file path and use Vision
-            content_path = Path(source_text) if len(source_text) < 500 else None
+            content_path = None
+            if (
+                source_text
+                and len(source_text) < 500
+                and "\n" not in source_text
+                and "\x00" not in source_text
+                and source_text.strip().lower().endswith(".pdf")
+            ):
+                try:
+                    candidate = Path(source_text.strip())
+                    if candidate.exists() and candidate.is_file():
+                        content_path = candidate
+                except (OSError, ValueError):
+                    content_path = None
 
-            if content_path and content_path.exists() and content_path.suffix.lower() == '.pdf':
+            if content_path is not None:
                 if use_vision:
                     # Stage 0: Vision Reading (0-50%) - Major portion for large PDFs
                     logger.info(f"[{job.job_id}] Using Claude Vision for PDF reading (profile: {profile_id})")
@@ -932,15 +949,16 @@ class UniversalPublisher:
         if alpha_count == 0:
             return "unknown"
 
-        # Vietnamese diacritical characters (unique to Vietnamese)
-        vi_diacriticals = set(
-            'àáảãạăắằẳẵặâấầẩẫậèéẻẽẹêếềểễệ'
-            'ìíỉĩịòóỏõọôốồổỗộơớờởỡợ'
-            'ùúủũụưứừửữựỳýỷỹỵđ'
+        # Characters/diacritics distinctive to Vietnamese (excludes shared
+        # Western-European accents like àáéèêíóôùú so French/Spanish/English
+        # words such as "café" / "résumé" are not misclassified as Vietnamese).
+        vi_distinct = set(
+            'ăắằẳẵặâấầẩẫậđêếềểễệôốồổỗộơớờởỡợưứừửữự'
+            'ảãạẻẽẹỉĩịỏõọủũụỷỹỵ'
         )
-        vi_diacriticals |= {c.upper() for c in vi_diacriticals}
+        vi_distinct |= {c.upper() for c in vi_distinct}
 
-        vi_count = sum(1 for c in sample if c in vi_diacriticals)
+        vi_count = sum(1 for c in sample if c in vi_distinct)
         if alpha_count < 40:
             return "vi" if vi_count > 0 else "unknown"
 
@@ -959,9 +977,12 @@ class UniversalPublisher:
             # Distinguish Chinese vs Japanese by kana presence
             kana_count = sum(1 for c in sample if '\u3040' <= c <= '\u30ff')
             return "ja" if kana_count > 5 else "zh"
-        if vi_ratio > 0.015 or vi_count >= 2:
+        if vi_ratio > 0.015:
             return "vi"
-        return "en"
+        latin_count = sum(1 for c in sample if ('A' <= c <= 'Z') or ('a' <= c <= 'z'))
+        if latin_count / alpha_count > 0.85:
+            return "en"
+        return "unknown"
 
     async def _translate_chunk(
         self,
@@ -1052,9 +1073,9 @@ class UniversalPublisher:
                 if dna.has_formulas:
                     translated = self._verify_latex_preservation(chunk.content, translated, chunk.index)
 
-                # Language check + strengthened retry (REUSING the full system
-                # prompt so terminology/formula guidance is preserved).
-                detected = self._detect_language(translated)
+                # Language check + strengthened retry (only enforce languages supported by detector).
+                _supported_lang_checks = {"vi", "zh", "ja", "en"}
+                detected = self._detect_language(translated) if target_lang in _supported_lang_checks else "unknown"
                 if attempt == 0 and detected != "unknown" and detected != target_lang:
                     logger.warning(
                         f"[Chunk {chunk.index}] Language mismatch: expected '{target_lang}', "
@@ -1075,7 +1096,7 @@ class UniversalPublisher:
                     )
                     retranslated = retry_response.content.strip()
                     truncated = bool(getattr(retry_response, "truncated", False))
-                    detected2 = self._detect_language(retranslated)
+                    detected2 = self._detect_language(retranslated) if target_lang in _supported_lang_checks else "unknown"
                     if detected2 not in (target_lang, "unknown"):
                         logger.error(
                             f"[Chunk {chunk.index}] Still '{detected2}' after retry; using it anyway."
@@ -1114,6 +1135,9 @@ class UniversalPublisher:
             except ChunkTranslationError:
                 raise
             except Exception as e:
+                from ai_providers.unified_client import UsagePersistenceError
+                if isinstance(e, UsagePersistenceError):
+                    raise
                 last_error = e
                 if is_transient_error(e) and attempt < max_retries - 1:
                     delay = backoff_delay(attempt, self.backoff_base, self.backoff_cap)
@@ -1171,9 +1195,10 @@ class UniversalPublisher:
         semantic_issues = {}
         clean: list[int] = []
         for i, (src, tr) in enumerate(zip(chunks, translated)):
+            det = self._detect_language(tr) if target_lang in {"vi", "zh", "ja", "en"} else "unknown"
             issues = check_chunk(
                 src.content, tr, target_lang,
-                detected_lang=self._detect_language(tr),
+                detected_lang=det,
                 has_formulas=dna.has_formulas,
             )
             if issues:
@@ -1232,9 +1257,10 @@ class UniversalPublisher:
                     )
                 except ChunkTranslationError:
                     return (i, None)  # keep original on hard failure
+                new_det = self._detect_language(new) if target_lang in {"vi", "zh", "ja", "en"} else "unknown"
                 new_issues = check_chunk(
                     chunks[i].content, new, target_lang,
-                    detected_lang=self._detect_language(new),
+                    detected_lang=new_det,
                     has_formulas=dna.has_formulas,
                 )
                 # For a semantic suspect, re-verify the repair so a faithful+clean
@@ -1391,7 +1417,10 @@ class UniversalPublisher:
                     raise ValueError("revision failed integrity checks")
                 result.append(text)
             return result
-        except Exception:
+        except Exception as exc:
+            from ai_providers.unified_client import UsagePersistenceError
+            if isinstance(exc, UsagePersistenceError):
+                raise
             if strict:
                 raise
             # Do not log provider output or document contents on a parse failure.
@@ -1455,7 +1484,10 @@ class UniversalPublisher:
                     record.update(translation=result[i], sha256=digest(result[i]))
                     if record["status"] in ("accepted", "unchanged") and key() == original_key:
                         atomic_json(path, record)
-                except Exception:
+                except Exception as exc:
+                    from ai_providers.unified_client import UsagePersistenceError
+                    if isinstance(exc, UsagePersistenceError):
+                        raise
                     logger.warning("Literary edit %d unavailable/rejected; retaining draft", i)
             records.append({"chunk": i, "status": record["status"]})
             # Each result is durable before the next call, including progress on failures.
@@ -1520,6 +1552,9 @@ class UniversalPublisher:
 
             return assembled
         except Exception as e:
+            from ai_providers.unified_client import UsagePersistenceError
+            if isinstance(e, UsagePersistenceError):
+                raise
             logger.warning(f"Assembly with Claude failed, using simple join: {e}")
             return "\n\n".join(translated_chunks)
 
@@ -1539,8 +1574,18 @@ class UniversalPublisher:
         cover_image: Optional[str] = None,
     ) -> Path:
         """Convert to final output format."""
-        format_enum = OutputFormat(output_format.lower())
-        filename = f"{job_id}_{title[:30].replace(' ', '_')}.{output_format}"
+        import re as _re
+        safe_title = _re.sub(r"[^A-Za-z0-9._-]+", "_", (title or "")[:30]).strip("._") or "document"
+        fmt_norm = output_format.strip().lower()
+        if fmt_norm == "markdown":
+            fmt_norm = "md"
+        if fmt_norm == "txt":
+            output_path = self.output_dir / f"{job_id}_{safe_title}.txt"
+            output_path.write_text(content, encoding="utf-8")
+            return output_path
+
+        format_enum = OutputFormat(fmt_norm)
+        filename = f"{job_id}_{safe_title}.{fmt_norm}"
         output_path = self.output_dir / filename
 
         # Check if content has formulas (from DNA or content inspection)
@@ -1652,7 +1697,7 @@ class UniversalPublisher:
 
         if not success:
             # Fallback to markdown
-            fallback_path = self.output_dir / f"{job_id}_{title[:30]}.md"
+            fallback_path = self.output_dir / f"{job_id}_{safe_title}.md"
             fallback_path.write_text(content, encoding='utf-8')
             return fallback_path
 

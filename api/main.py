@@ -65,9 +65,10 @@ import os
 import uuid
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
+# Load environment variables from .env file (skip during pytest runs so local .env does not pollute test defaults)
 env_path = Path(__file__).parent.parent / ".env"
-load_dotenv(dotenv_path=env_path)
+if os.environ.get("BOOKDESK_SKIP_DOTENV") != "1":
+    load_dotenv(dotenv_path=env_path)
 
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -91,7 +92,7 @@ from api.routes import author
 from api.aps_service import get_aps_service
 
 # APS V2 (Claude-Native Universal Publishing) routes
-from api.aps_v2_router import router as aps_v2_router
+from api.aps_v2_router import router as aps_v2_router, public_router as aps_v2_public_router
 
 # Batch Processing routes
 # Multi-AI Provider routes
@@ -104,7 +105,7 @@ from api.editor_router import router as editor_router
 
 # P1: Authentication and Error Dashboard routes
 from api.auth_router import router as auth_router
-from api.deps import get_current_user_id
+from api.deps import get_current_user_id, is_auth_required, _resolve_authenticated_identity
 from api.rate_limiter import limiter, rate_limit_exceeded_handler
 from api.error_dashboard_router import router as error_router
 
@@ -456,6 +457,30 @@ async def limit_body_size(request: Request, call_next):
 from config.settings import settings as _app_settings
 from api.middleware.security_headers import SecurityHeadersMiddleware
 
+# CSRF validation middleware when CSRF_ENABLED=true
+@app.middleware("http")
+async def csrf_validation_middleware(request: Request, call_next):
+    from config.settings import get_settings
+
+    if get_settings().csrf_enabled and request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        path = request.url.path
+        auth_header = request.headers.get("authorization", "")
+        has_stateless_auth = bool(
+            auth_header.lower().startswith("bearer ")
+            or request.headers.get("x-api-key")
+        )
+        if not has_stateless_auth and path not in ("/api/auth/login", "/api/auth/register"):
+            csrf_protect = CsrfProtect()
+            try:
+                await csrf_protect.validate_csrf(request)
+            except CsrfProtectError:
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "CSRF token validation failed. Please refresh the page and try again."},
+                )
+    return await call_next(request)
+
+
 # 1) Security headers (runs second — after CORS has handled preflight)
 app.add_middleware(SecurityHeadersMiddleware, security_mode=_app_settings.security_mode)
 
@@ -510,7 +535,8 @@ app.include_router(author.router, dependencies=_AUTH_REQUIRED)
 app.include_router(editor_router, dependencies=_AUTH_REQUIRED)
 
 # APS V2: Include Claude-Native Universal Publishing routes
-app.include_router(aps_v2_router)
+app.include_router(aps_v2_public_router)
+app.include_router(aps_v2_router, dependencies=_AUTH_REQUIRED)
 
 
 # ── Lifespan handlers (called from _lifespan above, in this order) ──
@@ -639,13 +665,13 @@ async def startup_recover_stuck_v1_jobs():
         queue = JobQueue()
         with queue._backend.connection() as conn:
             cursor = conn.execute(
-                "UPDATE jobs SET status = 'pending', error = 'Server restarted — job re-queued' "
+                "UPDATE jobs SET status = 'pending', error_message = 'Server restarted — job re-queued' "
                 "WHERE status = 'running'"
             )
             if cursor.rowcount > 0:
                 logger.warning(f"Recovered {cursor.rowcount} stuck V1 jobs → pending")
     except Exception as e:
-        logger.debug(f"V1 stuck job recovery skipped: {e}")
+        logger.warning(f"V1 stuck job recovery skipped: {e}")
 
 
 async def startup_ws_fanout():
@@ -795,8 +821,7 @@ async def login(login_data: LoginRequest):
     # internal use only. In production (auth enabled) it must never mint a token
     # without credentials — the credentialed login in auth_router handles real
     # authentication and, being registered first, shadows this route anyway.
-    from config.settings import settings as _s
-    if _s.session_auth_enabled:
+    if is_auth_required():
         raise HTTPException(status_code=404, detail="Not found")
 
     # Create session
@@ -1172,17 +1197,22 @@ async def websocket_endpoint(websocket: WebSocket):
     Authentication: When session_auth_enabled, requires ?token=<session_token> query param.
     """
     # Authenticate WebSocket connection when auth is enabled
-    from config.settings import get_settings
-    ws_settings = get_settings()
-    if ws_settings.session_auth_enabled:
+    if is_auth_required():
         token = websocket.query_params.get("token")
-        if not token:
+        api_key = websocket.query_params.get("api_key") or websocket.headers.get("x-api-key")
+        if not token and not api_key:
             await websocket.close(code=4001, reason="Authentication required")
             return
         try:
-            security_manager.validate_session(token)
+            if token:
+                try:
+                    _resolve_authenticated_identity(x_session_token=token)
+                except HTTPException:
+                    _resolve_authenticated_identity(authorization=f"Bearer {token}")
+            else:
+                _resolve_authenticated_identity(x_api_key=api_key)
         except HTTPException:
-            await websocket.close(code=4001, reason="Invalid or expired session")
+            await websocket.close(code=4001, reason="Invalid or expired credentials")
             return
 
     await manager.connect(websocket)

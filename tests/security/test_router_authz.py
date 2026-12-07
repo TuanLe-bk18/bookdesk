@@ -32,6 +32,7 @@ PROTECTED_ROUTERS = {
     "system_router",
     "book_writer_router",
     "book_writer_v2_router",
+    "aps_v2_router",
     "dashboard_router",
     "jobs_router",
     "uploads_router",
@@ -44,7 +45,7 @@ PROTECTED_ROUTERS = {
 #  - usage/api_keys: JWT-bearer self-enforcing on EVERY endpoint (a session-token
 #    dep would demand both schemes at once) — test_jwt_routers_have_no_open_endpoints
 #    in test_endpoint_authz.py locks the every-endpoint part
-#  - aps_v2: per-route session deps (public profiles + health remain open)
+#  - aps_v2_public_router: public /api/v2/health liveness only (session routes moved to aps_v2_router)
 #  - health: public /health liveness (+ its own _PROTECT on monitoring)
 #  - metrics: own bearer-token gate (_metrics_guard): METRICS_TOKEN when set,
 #    fail-closed 403 in production when unset — session auth can't serve scrapers
@@ -52,7 +53,7 @@ EXEMPT_ROUTERS = {
     "auth_router",
     "usage_router",
     "api_keys_router",
-    "aps_v2_router",
+    "aps_v2_public_router",
     "health_router",
     "metrics_router",
 }

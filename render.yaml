@@ -13,10 +13,34 @@ services:
     # Do NOT raise --workers without WS_REDIS_URL, or each worker falls back to
     # local-only state (progress fan-out, concurrency cap and cancel all become
     # per-process again — the old "job not found" / N x limit behaviour).
-    startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT --workers 1
+    startCommand: >-
+      mkdir -p /var/data/data /var/data/outputs /var/data/uploads &&
+      rm -rf data outputs uploads &&
+      ln -s /var/data/data data &&
+      ln -s /var/data/outputs outputs &&
+      ln -s /var/data/uploads uploads &&
+      uvicorn api.main:app --host 0.0.0.0 --port $PORT --workers 1
     healthCheckPath: /health
     autoDeploy: true
+    disk:
+      name: bookdesk-data
+      mountPath: /var/data
+      sizeGB: 10
     envVars:
+      - key: SECURITY_MODE
+        value: production
+      - key: SESSION_AUTH_ENABLED
+        value: "true"
+      - key: SESSION_BACKEND
+        value: file
+      - key: CSRF_ENABLED
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CSRF_SECRET_KEY
+        generateValue: true
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: OPENAI_API_KEY

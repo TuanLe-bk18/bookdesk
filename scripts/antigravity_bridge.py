@@ -61,7 +61,8 @@ class Handler(BaseHTTPRequestHandler):
             result = asyncio.run(run_cli(**payload))
             self.send_json(200, result)
         except AntigravityError as exc:
-            self.send_json(429 if exc.kind == "quota" else 502, {"error": exc.kind})
+            status_map = {"quota": 429, "auth": 401, "tools": 403, "missing": 503, "timeout": 504}
+            self.send_json(status_map.get(exc.kind, 502), {"error": exc.kind})
         except Exception:
             self.send_json(400, {"error": "Request failed"})
         finally:

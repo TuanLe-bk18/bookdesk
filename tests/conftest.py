@@ -3,6 +3,8 @@ Pytest configuration and shared fixtures for BookDesk tests.
 """
 import os
 import sys
+
+os.environ.setdefault("BOOKDESK_SKIP_DOTENV", "1")
 import pytest
 import tempfile
 import shutil

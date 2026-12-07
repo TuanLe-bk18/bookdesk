@@ -1,7 +1,9 @@
 """Settings API routes — CRUD per section."""
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from dataclasses import asdict
+
+from api.deps import require_admin_user_id
 
 from api.schemas.settings import (
     GeneralSettingsSchema,
@@ -58,7 +60,7 @@ async def get_section(section: str):
     return svc.load_section(section)
 
 
-@router.put("/{section}")
+@router.put("/{section}", dependencies=[Depends(require_admin_user_id)])
 async def update_section(section: str, request: Request):
     """Update a settings section."""
     if section not in SECTION_SCHEMAS:
@@ -82,7 +84,7 @@ async def update_section(section: str, request: Request):
     return updated
 
 
-@router.post("/{section}/reset")
+@router.post("/{section}/reset", dependencies=[Depends(require_admin_user_id)])
 async def reset_section(section: str):
     """Reset a section to defaults."""
     if section not in SECTION_SCHEMAS:

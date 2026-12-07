@@ -231,12 +231,7 @@ async def unresolve_error(error_id: int):
         )
 
     # Update to unresolved
-    cursor = tracker.conn.cursor()
-    cursor.execute("""
-        UPDATE errors SET resolved = 0, resolved_at = NULL, resolution_notes = ''
-        WHERE id = ?
-    """, (error_id,))
-    tracker.conn.commit()
+    tracker.unresolve_error(error_id)
 
     return {
         "message": f"Error {error_id} reopened",

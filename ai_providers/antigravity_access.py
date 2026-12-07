@@ -145,7 +145,15 @@ async def call_antigravity(config, messages, **kwargs):
             raise AntigravityError("busy")
         if response.status_code == 401:
             raise AntigravityError("auth")
-        if response.status_code != 200 or len(response.content) > MAX_PAYLOAD:
+        if response.status_code != 200:
+            try:
+                err_kind = response.json().get("error")
+                if err_kind in ("quota", "auth", "tools", "missing", "timeout", "busy"):
+                    raise AntigravityError(err_kind)
+            except ValueError:
+                pass
+            raise AntigravityError("protocol")
+        if len(response.content) > MAX_PAYLOAD:
             raise AntigravityError("protocol")
         try:
             result = response.json()

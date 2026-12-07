@@ -46,7 +46,8 @@ def normalize_usage(usage):
 
 
 def price_usage(model, input_tokens, output_tokens, cached_tokens=0,
-                billing_mode="api", region="global", priced_at=None, legacy_rates=None):
+                billing_mode="api", region="global", priced_at=None, legacy_rates=None,
+                cache_write_tokens=0):
     model = model.removeprefix("models/").removeprefix("google/")
     date = (priced_at or datetime.now(timezone.utc).isoformat())[:10]
     rates = {
@@ -61,18 +62,25 @@ def price_usage(model, input_tokens, output_tokens, cached_tokens=0,
         "gemini-2.5-flash": (.3, 2.5, .03),
         "gemini-2.5-flash-lite": (.1, .4, .01),
     }.get(model)
+    cache_write_rate = 0.0
     if rates is None and legacy_rates and model in legacy_rates:
         old = legacy_rates[model]
-        rates = (old[0], old[1], old[0])
+        if model.startswith("claude-"):
+            rates = (old[0], old[1], old[0] * 0.1)
+            cache_write_rate = old[0] * 1.25
+        else:
+            rates = (old[0], old[1], old[0])
     known = rates is not None or billing_mode in ("free", "antigravity")
     rates = rates or (0, 0, 0)
     if region != "global" and model.startswith("gemini-3."):
         rates = tuple(rate * 1.1 for rate in rates)
     factor = .5 if model in ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash") and date <= "2026-12-31" else 1.0
     if billing_mode in ("free", "antigravity"):
-        rates, factor = (0, 0, 0), 1.0
+        rates, factor, cache_write_rate = (0, 0, 0), 1.0, 0.0
     cached = min(max(0, cached_tokens), input_tokens)
-    gross = ((input_tokens-cached)*rates[0] + output_tokens*rates[1] + cached*rates[2]) / 1_000_000
+    cache_write = min(max(0, cache_write_tokens), max(0, input_tokens - cached))
+    ordinary_input = max(0, input_tokens - cached - cache_write)
+    gross = (ordinary_input*rates[0] + output_tokens*rates[1] + cached*rates[2] + cache_write*cache_write_rate) / 1_000_000
     return dict(cost_usd=gross*factor, gross_cost_usd=gross,
                 model_discount_usd=gross*(1-factor), pricing_unknown=not known,
                 pricing_version=PRICING_VERSION, cost_basis=COST_BASIS,

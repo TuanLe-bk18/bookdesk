@@ -57,6 +57,7 @@ class UsageStats:
     billing_mode: str = "api"
     project_id: str = ""
     cached_input_tokens: int = 0
+    cache_write_input_tokens: int = 0
     region: str = "global"
     usage_missing: bool = False
     priced_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -86,7 +87,8 @@ class UsageStats:
             return self.recorded_price
         return price_usage(self.model, self.input_tokens,
             self.output_tokens + self.thinking_tokens, self.cached_input_tokens,
-            self.billing_mode, self.region, self.priced_at, self.COST_RATES)
+            self.billing_mode, self.region, self.priced_at, self.COST_RATES,
+            cache_write_tokens=self.cache_write_input_tokens)
 
     @property
     def cost_usd(self) -> float:
@@ -415,12 +417,6 @@ class UnifiedLLMClient:
         # Per-instance model registry (env-overridable). Falls back to the
         # class-level PROVIDER_CONFIG defaults.
         self.PROVIDER_CONFIG = self._build_provider_config()
-        if model:
-            target_prov = self.preferred_provider or os.environ.get("PROVIDER") or "gemini"
-            if target_prov in self.PROVIDER_CONFIG:
-                self.PROVIDER_CONFIG[target_prov]["text_model"] = model
-                if self.PROVIDER_CONFIG[target_prov].get("vision_model"):
-                    self.PROVIDER_CONFIG[target_prov]["vision_model"] = model
         # Usage tracking
         self._cumulative_stats = CumulativeStats()
         self._job_start_time: Optional[float] = None
@@ -431,6 +427,25 @@ class UnifiedLLMClient:
             self._gemini_access = GeminiAccessClient(access, api_key=api_key, on_wait=quota_wait_callback)
             if preferred_provider in (None, "auto"):
                 self.preferred_provider = "gemini"
+        if model:
+            if self.preferred_provider in (None, "auto"):
+                try:
+                    target_prov = self.resolve_text_provider(
+                        self.preferred_provider,
+                        model,
+                        os.environ.get("PROVIDER") or self.PROVIDER_ORDER[0],
+                    )
+                except ValueError:
+                    target_prov = os.environ.get("PROVIDER") or self.PROVIDER_ORDER[0]
+                if self.preferred_provider == "auto":
+                    self.preferred_provider = target_prov
+            else:
+                target_prov = self.preferred_provider
+            if target_prov in self.PROVIDER_CONFIG:
+                self.PROVIDER_CONFIG[target_prov]["text_model"] = model
+                if self.PROVIDER_CONFIG[target_prov].get("vision_model"):
+                    self.PROVIDER_CONFIG[target_prov]["vision_model"] = model
+        if self._gemini_access:
             if not model:
                 self.PROVIDER_CONFIG["gemini"]["text_model"] = access.fallback_models[0]
             if access.mode == "antigravity":
@@ -685,8 +700,8 @@ class UnifiedLLMClient:
                     "max_tokens": 150,
                 }
                 if provider == "gemini":
-                    thinking_level = os.environ.get("GEMINI_THINKING_LEVEL", "high")
-                    if thinking_level:
+                    thinking_level = getattr(self, "thinking_level", None) or os.environ.get("GEMINI_THINKING_LEVEL", "high")
+                    if thinking_level and str(thinking_level).lower() != "off":
                         call_kwargs["extra_body"] = {
                             "google": {
                                 "thinking_config": {
@@ -893,22 +908,42 @@ class UnifiedLLMClient:
         env_vision_order = [p.strip() for p in os.environ.get("VISION_PROVIDER_ORDER", "").split(",") if p.strip()]
 
         # For vision requests, use VISION_PROVIDER_ORDER (Claude first, then OpenAI)
+        provider: Optional[str] = None
         if has_vision:
             provider_order = env_vision_order or self.VISION_PROVIDER_ORDER
-            # Auto-select first available vision provider
-            if not self._current_provider or self._current_provider not in provider_order:
+            curr = self._current_provider
+            if (
+                curr
+                and curr in provider_order
+                and not self._is_benched(curr)
+                and self._get_api_key(curr)
+                and self.PROVIDER_CONFIG.get(curr, {}).get("vision_model")
+            ):
+                provider = curr
+            else:
                 for p in provider_order:
                     if not self._is_benched(p):
                         api_key = self._get_api_key(p)
                         if api_key and self.PROVIDER_CONFIG[p].get("vision_model"):
-                            self._current_provider = p
+                            provider = p
                             logger.info(f"🔍 Vision request: using {p} (priority: {' → '.join(provider_order)})")
                             break
+            if not provider:
+                raise AllProvidersUnavailableError(self._provider_status)
         else:
             provider_order = env_provider_order or self.PROVIDER_ORDER
             # Auto-validate on first call for text requests
             if not self._validated:
                 await self.auto_select_provider()
+            provider = self._current_provider
+            if not provider:
+                for p in provider_order:
+                    if not self._is_benched(p) and self._get_api_key(p):
+                        provider = p
+                        self._current_provider = p
+                        break
+            if not provider:
+                raise AllProvidersUnavailableError(self._provider_status)
 
         providers_tried = []
         models_tried = set()
@@ -919,12 +954,13 @@ class UnifiedLLMClient:
         rate_limit_attempts = 0
 
         while True:
-            providers_tried.append(self._current_provider)
+            providers_tried.append(provider)
 
             try:
                 return await self._call_provider(
                     messages, max_tokens, response_format, has_vision,
-                    temperature=temperature, cache_system=cache_system, **kwargs
+                    temperature=temperature, cache_system=cache_system,
+                    provider=provider, **kwargs
                 )
             except UsagePersistenceError:
                 raise
@@ -932,17 +968,17 @@ class UnifiedLLMClient:
                 last_error = e
                 status = self._classify_error(e)
 
-                logger.error(f"❌ {self._current_provider} failed: {status.value} - {str(e)[:200]}")
+                logger.error(f"❌ {provider} failed: {status.value} - {str(e)[:200]}")
 
                 # Rate limit: First prioritize current model with backoff retries.
                 # Only consider fallback if retries on current model are exhausted.
                 if status == ProviderStatus.RATE_LIMITED:
-                    curr_model = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("text_model")
+                    curr_model = self.PROVIDER_CONFIG.get(provider, {}).get("text_model")
                     if rate_limit_attempts < max_rate_limit_retries:
                         delay = self._backoff_delay(rate_limit_attempts, backoff_base, backoff_cap)
                         rate_limit_attempts += 1
                         logger.warning(
-                            f"⏳ {self._current_provider} ({curr_model}) rate-limited (429); backing off "
+                            f"⏳ {provider} ({curr_model}) rate-limited (429); backing off "
                             f"{delay:.1f}s (attempt {rate_limit_attempts}/{max_rate_limit_retries})"
                         )
                         await asyncio.sleep(delay)
@@ -950,9 +986,9 @@ class UnifiedLLMClient:
 
                     # Retries exhausted on current model
                     logger.warning(
-                        f"⚠️ {self._current_provider} ({curr_model}) exhausted {max_rate_limit_retries} rate limit retries"
+                        f"⚠️ {provider} ({curr_model}) exhausted {max_rate_limit_retries} rate limit retries"
                     )
-                    fb_models = self.PROVIDER_CONFIG.get(self._current_provider, {}).get("fallback_models", [])
+                    fb_models = self.PROVIDER_CONFIG.get(provider, {}).get("fallback_models", [])
                     if curr_model:
                         models_tried.add(curr_model)
 
@@ -966,7 +1002,7 @@ class UnifiedLLMClient:
                         approved_model = candidate_model
                         if self.fallback_approval_callback:
                             decision = await self.fallback_approval_callback(
-                                current_provider=self._current_provider,
+                                current_provider=provider,
                                 current_model=curr_model,
                                 candidate_model=candidate_model,
                                 reason="rate_limited_exhausted",
@@ -982,22 +1018,22 @@ class UnifiedLLMClient:
 
                         models_tried.add(approved_model)
                         logger.warning(
-                            f"🔄 {self._current_provider} switching to fallback model: {approved_model}"
+                            f"🔄 {provider} switching to fallback model: {approved_model}"
                         )
-                        self.PROVIDER_CONFIG[self._current_provider]["text_model"] = approved_model
-                        if has_vision and self.PROVIDER_CONFIG[self._current_provider].get("vision_model"):
-                            self.PROVIDER_CONFIG[self._current_provider]["vision_model"] = approved_model
+                        self.PROVIDER_CONFIG[provider]["text_model"] = approved_model
+                        if has_vision and self.PROVIDER_CONFIG[provider].get("vision_model"):
+                            self.PROVIDER_CONFIG[provider]["vision_model"] = approved_model
                         rate_limit_attempts = 0
                         continue
 
                     # Exhausted in-place retries and no fallback models: bench briefly and fail over.
-                    logger.warning(f"⚠️ {self._current_provider} still rate-limited; failing over to next provider")
-                    self._bench_provider(self._current_provider)
+                    logger.warning(f"⚠️ {provider} still rate-limited; failing over to next provider")
+                    self._bench_provider(provider)
                     rate_limit_attempts = 0
                     status = ProviderStatus.ERROR  # force the fail-over path below
 
                 if self._is_retryable_error(status):
-                    self._bench_provider(self._current_provider)
+                    self._bench_provider(provider)
 
                     # Find next available provider (use vision order for vision requests)
                     next_provider = None
@@ -1013,8 +1049,10 @@ class UnifiedLLMClient:
                                 break
 
                     if next_provider:
-                        logger.warning(f"🔄 Switching from {self._current_provider} to {next_provider}")
-                        self._current_provider = next_provider
+                        logger.warning(f"🔄 Switching from {provider} to {next_provider}")
+                        provider = next_provider
+                        if not has_vision:
+                            self._current_provider = next_provider
                         continue
                     else:
                         # No more providers
@@ -1031,10 +1069,11 @@ class UnifiedLLMClient:
         has_vision: bool,
         temperature: Optional[float] = None,
         cache_system: bool = False,
+        provider: Optional[str] = None,
         **kwargs
     ) -> Any:
-        """Make actual API call to current provider."""
-        provider = self._current_provider
+        """Make actual API call to selected provider."""
+        provider = provider or self._current_provider
         config = self.PROVIDER_CONFIG[provider]
         client = await self._get_client(provider)
 
@@ -1089,21 +1128,26 @@ class UnifiedLLMClient:
 
             response = await client.messages.create(**call_kwargs)
 
-            # Extract usage from Anthropic response
+            # Extract usage from Anthropic response (include prompt caching tokens)
             elapsed = time.time() - start_time
-            raw_input = response.usage.input_tokens if hasattr(response, 'usage') else 0
-            raw_output = response.usage.output_tokens if hasattr(response, 'usage') else 0
+            raw_input = (getattr(response.usage, "input_tokens", 0) or 0) if hasattr(response, "usage") else 0
+            cache_read = (getattr(response.usage, "cache_read_input_tokens", 0) or 0) if hasattr(response, "usage") else 0
+            cache_write = (getattr(response.usage, "cache_creation_input_tokens", 0) or 0) if hasattr(response, "usage") else 0
+            raw_output = (getattr(response.usage, "output_tokens", 0) or 0) if hasattr(response, "usage") else 0
             raw_thinking = 0
             if hasattr(response, 'usage'):
                 raw_thinking = getattr(response.usage, "thinking_tokens", 0) or 0
                 if not raw_thinking and hasattr(response.usage, "output_tokens_details"):
                     raw_thinking = getattr(response.usage.output_tokens_details, "thinking_tokens", 0) or 0
-            raw_total = raw_input + raw_output + raw_thinking
+            total_input = raw_input + cache_read + cache_write
+            raw_total = total_input + raw_output + raw_thinking
             usage = UsageStats(
-                input_tokens=raw_input,
+                input_tokens=total_input,
                 output_tokens=raw_output,
                 thinking_tokens=raw_thinking,
                 total_tokens=raw_total,
+                cached_input_tokens=cache_read,
+                cache_write_input_tokens=cache_write,
                 elapsed_seconds=elapsed,
                 provider=provider,
                 model=model,

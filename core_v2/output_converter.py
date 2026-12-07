@@ -177,27 +177,48 @@ class OutputConverter:
 
         # Use pandoc to convert markdown to latex
         if self.has_pandoc:
-            temp_input = self.temp_dir / "temp_input.md"
-            temp_input.write_text(content, encoding='utf-8')
+            with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+                temp_input = Path(workdir) / "temp_input.md"
+                temp_input.write_text(content, encoding='utf-8')
 
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    "pandoc", str(temp_input), "-f", "markdown", "-t", "latex",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, stderr = await proc.communicate()
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        "pandoc", str(temp_input), "-f", "markdown", "-t", "latex",
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                    )
+                    stdout, stderr = await proc.communicate()
 
-                if proc.returncode == 0:
-                    latex_body = stdout.decode('utf-8')
-                    return self._wrap_latex_document(latex_body, title, author, use_xelatex=self.has_xelatex)
-            except Exception as e:
-                logger.warning(f"pandoc markdown->latex failed: {e}")
-            finally:
-                temp_input.unlink(missing_ok=True)
+                    if proc.returncode == 0:
+                        latex_body = stdout.decode('utf-8')
+                        return self._wrap_latex_document(latex_body, title, author, use_xelatex=self.has_xelatex)
+                except Exception as e:
+                    logger.warning(f"pandoc markdown->latex failed: {e}")
 
         # Fallback: simple conversion
         return self._wrap_latex_document(content, title, author, use_xelatex=self.has_xelatex)
+
+    @staticmethod
+    def _escape_latex(text: Optional[str]) -> str:
+        """Escape LaTeX special characters in metadata fields."""
+        if not text:
+            return ""
+        replacements = [
+            ("\\", r"\textbackslash{}"),
+            ("{", r"\{"),
+            ("}", r"\}"),
+            ("$", r"\$"),
+            ("&", r"\&"),
+            ("#", r"\#"),
+            ("%", r"\%"),
+            ("_", r"\_"),
+            ("~", r"\textasciitilde{}"),
+            ("^", r"\textasciicircum{}"),
+        ]
+        out = str(text)
+        for old, new in replacements:
+            out = out.replace(old, new)
+        return out
 
     def _wrap_latex_document(
         self,
@@ -270,11 +291,13 @@ class OutputConverter:
 
 """
 
-        # Add title/author if provided
+        # Add title/author if provided (LaTeX-escaped)
         if title or author:
+            safe_title = self._escape_latex(title or "Document")
+            safe_author = self._escape_latex(author or "")
             preamble += f"""
-\\title{{{title or 'Document'}}}
-\\author{{{author or ''}}}
+\\title{{{safe_title}}}
+\\author{{{safe_author}}}
 \\date{{\\today}}
 """
 
@@ -304,20 +327,21 @@ class OutputConverter:
             logger.warning("No LaTeX compiler, using pandoc for PDF")
             return await self._pandoc_latex_to_pdf(content, output_path)
 
-        temp_tex = self.temp_dir / "document.tex"
-        temp_tex.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            workdir_path = Path(workdir)
+            temp_tex = workdir_path / "document.tex"
+            temp_tex.write_text(content, encoding='utf-8')
 
-        try:
             # Run LaTeX compiler (twice for references)
             for i in range(2):
                 proc = await asyncio.create_subprocess_exec(
                     latex_cmd,
                     "-interaction=nonstopmode",
-                    "-output-directory", str(self.temp_dir),
+                    "-output-directory", str(workdir_path),
                     str(temp_tex),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    cwd=str(self.temp_dir),
+                    cwd=str(workdir_path),
                 )
                 stdout, stderr = await proc.communicate()
 
@@ -325,30 +349,26 @@ class OutputConverter:
                     logger.warning(f"LaTeX warning: {stderr.decode()[:500]}")
 
             # Check for PDF output
-            pdf_file = self.temp_dir / "document.pdf"
+            pdf_file = workdir_path / "document.pdf"
             if pdf_file.exists():
                 shutil.copy(pdf_file, output_path)
                 logger.info(f"PDF created: {output_path}")
                 return True
             else:
-                logger.error(f"LaTeX failed, no PDF produced")
+                logger.error("LaTeX failed, no PDF produced")
                 # Try pandoc fallback
                 return await self._pandoc_latex_to_pdf(content, output_path)
-        finally:
-            # Cleanup temp files
-            for ext in ['.tex', '.aux', '.log', '.out', '.toc']:
-                (self.temp_dir / f"document{ext}").unlink(missing_ok=True)
 
     async def _pandoc_latex_to_pdf(self, content: str, output_path: Path) -> bool:
         """Fallback: Use pandoc for LaTeX to PDF"""
 
-        temp_input = self.temp_dir / "temp_latex.tex"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_latex.tex"
+            temp_input.write_text(content, encoding='utf-8')
 
-        # Use xelatex for better Unicode support
-        pdf_engine = "xelatex" if self.has_xelatex else "pdflatex"
+            # Use xelatex for better Unicode support
+            pdf_engine = "xelatex" if self.has_xelatex else "pdflatex"
 
-        try:
             proc = await asyncio.create_subprocess_exec(
                 "pandoc", str(temp_input),
                 "-f", "latex",
@@ -364,8 +384,6 @@ class OutputConverter:
                 return False
 
             return output_path.exists()
-        finally:
-            temp_input.unlink(missing_ok=True)
 
     async def _latex_to_docx(self, content: str, output_path: Path) -> bool:
         """
@@ -378,10 +396,10 @@ class OutputConverter:
             logger.error("pandoc required for DOCX conversion")
             return False
 
-        temp_input = self.temp_dir / "temp_latex.tex"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_latex.tex"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
             # Use --mathml for formula rendering in DOCX
             proc = await asyncio.create_subprocess_exec(
                 "pandoc", str(temp_input),
@@ -401,9 +419,6 @@ class OutputConverter:
             logger.info(f"DOCX created with MathML: {output_path}")
             return output_path.exists()
 
-        finally:
-            temp_input.unlink(missing_ok=True)
-
     async def _latex_to_html(self, content: str, output_path: Path) -> bool:
         """Convert LaTeX to HTML with MathJax formulas"""
 
@@ -411,10 +426,10 @@ class OutputConverter:
             logger.error("pandoc required for HTML conversion")
             return False
 
-        temp_input = self.temp_dir / "temp_latex.tex"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_latex.tex"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
             proc = await asyncio.create_subprocess_exec(
                 "pandoc", str(temp_input),
                 "-f", "latex",
@@ -432,8 +447,6 @@ class OutputConverter:
                 return False
 
             return output_path.exists()
-        finally:
-            temp_input.unlink(missing_ok=True)
 
     async def _latex_to_epub(self, content: str, output_path: Path) -> bool:
         """Convert LaTeX to EPUB with formula rendering"""
@@ -442,10 +455,10 @@ class OutputConverter:
             logger.error("pandoc required for EPUB conversion")
             return False
 
-        temp_input = self.temp_dir / "temp_latex.tex"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_latex.tex"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
             proc = await asyncio.create_subprocess_exec(
                 "pandoc", str(temp_input),
                 "-f", "latex",
@@ -462,8 +475,6 @@ class OutputConverter:
                 return False
 
             return output_path.exists()
-        finally:
-            temp_input.unlink(missing_ok=True)
 
     # =========================================================================
     # NEW METHODS: Markdown with LaTeX math ($...$) conversion
@@ -487,13 +498,10 @@ class OutputConverter:
             logger.error("pandoc required for DOCX conversion")
             return False
 
-        # Create temp file WITHOUT YAML frontmatter (avoids --- parsing issues)
-        temp_input = self.temp_dir / "temp_markdown.md"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_markdown.md"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
-            # KEY FIX: Use markdown-yaml_metadata_block to avoid --- parsing issues
-            # Pass metadata via command line instead of YAML frontmatter
             cmd = [
                 "pandoc", str(temp_input),
                 "-f", "markdown-yaml_metadata_block+tex_math_dollars+tex_math_single_backslash",
@@ -520,9 +528,6 @@ class OutputConverter:
             logger.info(f"DOCX created with MathML: {output_path}")
             return output_path.exists()
 
-        finally:
-            temp_input.unlink(missing_ok=True)
-
     async def _markdown_math_to_html(
         self,
         content: str,
@@ -536,11 +541,10 @@ class OutputConverter:
             logger.error("pandoc required for HTML conversion")
             return False
 
-        temp_input = self.temp_dir / "temp_markdown.md"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_markdown.md"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
-            # Use -yaml_metadata_block to avoid --- parsing issues
             cmd = [
                 "pandoc", str(temp_input),
                 "-f", "markdown-yaml_metadata_block+tex_math_dollars+tex_math_single_backslash",
@@ -568,9 +572,6 @@ class OutputConverter:
             logger.info(f"HTML created with MathJax: {output_path}")
             return output_path.exists()
 
-        finally:
-            temp_input.unlink(missing_ok=True)
-
     async def _markdown_math_to_epub(
         self,
         content: str,
@@ -588,12 +589,10 @@ class OutputConverter:
             from core.rendering.epub_adapter import render_epub_from_ast
             from core_v2.aio_utils import run_blocking
 
-            temp_input = self.temp_dir / "temp_markdown_epub.md"
-            temp_input.write_text(content, encoding="utf-8")
-            try:
+            with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+                temp_input = Path(workdir) / "temp_markdown_epub.md"
+                temp_input.write_text(content, encoding="utf-8")
                 ast = await run_blocking(extract_to_ast, temp_input)
-            finally:
-                temp_input.unlink(missing_ok=True)
 
             if title:
                 ast.metadata.title = title
@@ -626,11 +625,10 @@ class OutputConverter:
             logger.error("pandoc required for EPUB conversion")
             return False
 
-        temp_input = self.temp_dir / "temp_markdown.md"
-        temp_input.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_input = Path(workdir) / "temp_markdown.md"
+            temp_input.write_text(content, encoding='utf-8')
 
-        try:
-            # Use -yaml_metadata_block to avoid --- parsing issues
             cmd = [
                 "pandoc", str(temp_input),
                 "-f", "markdown-yaml_metadata_block+tex_math_dollars",
@@ -656,9 +654,6 @@ class OutputConverter:
 
             logger.info(f"EPUB created with MathML: {output_path}")
             return output_path.exists()
-
-        finally:
-            temp_input.unlink(missing_ok=True)
 
     async def _convert_simple(
         self,
@@ -702,13 +697,10 @@ class OutputConverter:
             logger.error("pandoc required for conversion")
             return False
 
-        # Create temp markdown WITHOUT frontmatter (avoids --- parsing issues)
-        temp_md = self.temp_dir / "temp_simple.md"
-        temp_md.write_text(content, encoding='utf-8')
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            temp_md = Path(workdir) / "temp_simple.md"
+            temp_md.write_text(content, encoding='utf-8')
 
-        try:
-            # Use -yaml_metadata_block to avoid parsing issues with --- in content
-            # Pass metadata via command line instead of YAML frontmatter
             cmd = ["pandoc", str(temp_md), "-f", "markdown-yaml_metadata_block", "-o", str(output_path)]
 
             # Add metadata via command line
@@ -739,8 +731,6 @@ class OutputConverter:
                 return False
 
             return output_path.exists()
-        finally:
-            temp_md.unlink(missing_ok=True)
 
     async def convert_batch(
         self,
@@ -825,32 +815,32 @@ class OutputConverter:
         from core.rendering.document_extractor import extract_to_ast
 
         output_path = Path(output_path)
-        temp_input = self.temp_dir / "temp_markdown_docx_ast.md"
-        temp_input.write_text(markdown_content, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            workdir_path = Path(workdir)
+            temp_input = workdir_path / "temp_markdown_docx_ast.md"
+            temp_input.write_text(markdown_content, encoding="utf-8")
             ast = await run_blocking(extract_to_ast, temp_input)
-        finally:
-            temp_input.unlink(missing_ok=True)
 
-        if title:
-            ast.metadata.title = title
-        if author:
-            ast.metadata.author = author
-        if language:
-            ast.metadata.language = language
+            if title:
+                ast.metadata.title = title
+            if author:
+                ast.metadata.author = author
+            if language:
+                ast.metadata.language = language
 
-        tmpl = _ast_template(template)
+            tmpl = _ast_template(template)
 
-        def _render() -> Path:
-            render_docx_from_ast(
-                ast, output_path, title=title, template=tmpl,
-                title_page=True, toc=True, header_footer=True,
-            )
-            return output_path
+            def _render() -> Path:
+                render_docx_from_ast(
+                    ast, output_path, title=title, template=tmpl,
+                    title_page=True, toc=True, header_footer=True,
+                    allowed_asset_dir=workdir_path,
+                )
+                return output_path
 
-        result = await run_blocking(_render)
-        logger.info(f"Professional DOCX via AST pipeline: {result}")
-        return result
+            result = await run_blocking(_render)
+            logger.info(f"Professional DOCX via AST pipeline: {result}")
+            return result
 
     async def _markdown_to_pdf_via_ast(
         self,
@@ -867,32 +857,32 @@ class OutputConverter:
         from core.rendering.pdf_adapter import render_pdf_from_ast
 
         output_path = Path(output_path)
-        temp_input = self.temp_dir / "temp_markdown_pdf_ast.md"
-        temp_input.write_text(markdown_content, encoding="utf-8")
-        try:
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            workdir_path = Path(workdir)
+            temp_input = workdir_path / "temp_markdown_pdf_ast.md"
+            temp_input.write_text(markdown_content, encoding="utf-8")
             ast = await run_blocking(extract_to_ast, temp_input)
-        finally:
-            temp_input.unlink(missing_ok=True)
 
-        if title:
-            ast.metadata.title = title
-        if author:
-            ast.metadata.author = author
-        if language:
-            ast.metadata.language = language
+            if title:
+                ast.metadata.title = title
+            if author:
+                ast.metadata.author = author
+            if language:
+                ast.metadata.language = language
 
-        tmpl = _ast_template(template)
+            tmpl = _ast_template(template)
 
-        def _render() -> Path:
-            render_pdf_from_ast(
-                ast, output_path, title=title, template=tmpl,
-                title_page=True, toc=True, header_footer=True,
-            )
-            return output_path
+            def _render() -> Path:
+                render_pdf_from_ast(
+                    ast, output_path, title=title, template=tmpl,
+                    title_page=True, toc=True, header_footer=True,
+                    allowed_asset_dir=workdir_path,
+                )
+                return output_path
 
-        result = await run_blocking(_render)
-        logger.info(f"Professional PDF via AST pipeline: {result}")
-        return result
+            result = await run_blocking(_render)
+            logger.info(f"Professional PDF via AST pipeline: {result}")
+            return result
 
     def _apply_cover(self, path, fmt, cover_template, title, author, language, cover_image=None) -> None:
         """Engine-agnostic post-process: stamp a template cover — or a user's own
@@ -990,31 +980,34 @@ class OutputConverter:
         ``cover_template`` (rendered to an image); EPUB covers must be set at
         build time (ebooklib's read→write round-trip is unreliable)."""
         output_path = Path(output_path)
-        resolved_cover: Optional[Path] = None
-        if cover_image and Path(cover_image).is_file():
-            resolved_cover = Path(cover_image)
-        elif cover_template:
-            try:
-                from types import SimpleNamespace
+        with tempfile.TemporaryDirectory(dir=self.temp_dir) as workdir:
+            resolved_cover: Optional[Path] = None
+            if cover_image and Path(cover_image).is_file():
+                resolved_cover = Path(cover_image)
+            elif cover_template:
+                try:
+                    from types import SimpleNamespace
 
-                from core.rendering.cover_templates import has_template, render_cover_image
+                    from core.rendering.cover_templates import has_template, render_cover_image
 
-                if has_template(cover_template):
-                    meta = SimpleNamespace(
-                        title=title, author=author, language=language,
-                        page_width_mm=210.0, page_height_mm=297.0,
-                    )
-                    png = self.temp_dir / "epub_cover.png"
-                    await run_blocking(render_cover_image, cover_template, meta, png)
-                    resolved_cover = png
-            except Exception as e:  # pragma: no cover - cover is best-effort
-                logger.warning("EPUB cover render failed (%s); building coverless", e)
+                    if has_template(cover_template):
+                        meta = SimpleNamespace(
+                            title=title, author=author, language=language,
+                            page_width_mm=210.0, page_height_mm=297.0,
+                        )
+                        png = Path(workdir) / "epub_cover.png"
+                        await run_blocking(render_cover_image, cover_template, meta, png)
+                        resolved_cover = png
+                except Exception as e:  # pragma: no cover - cover is best-effort
+                    logger.warning("EPUB cover render failed (%s); building coverless", e)
 
-        await self._markdown_math_to_epub(
-            markdown_content, output_path, title, author, cover_image=resolved_cover
-        )
-        logger.info(f"Professional EPUB from markdown: {output_path}")
-        return output_path
+            ok = await self._markdown_math_to_epub(
+                markdown_content, output_path, title, author, cover_image=resolved_cover
+            )
+            if not ok or not output_path.exists():
+                raise RuntimeError(f"Professional EPUB generation failed: {output_path}")
+            logger.info(f"Professional EPUB from markdown: {output_path}")
+            return output_path
 
     def cleanup(self):
         """Clean up temp files."""

@@ -69,9 +69,15 @@ async def create_book(
             output_formats=[fmt.value for fmt in request.output_formats],
             words_per_page=request.words_per_page,
             sections_per_chapter=request.sections_per_chapter,
+            continue_from_draft=request.continue_from_draft,
+            draft_file_id=request.draft_file_id,
         )
         return _to_response(project)
 
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to create book: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -125,47 +131,49 @@ UPLOAD_DIR = Path("data/uploads")
 ALLOWED_EXTENSIONS = {".txt", ".md", ".docx", ".pdf"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
 
-@router.post("/upload-draft")
-async def upload_draft(file: UploadFile = FileParam(...)):
-    """Upload a draft file for continue-from-draft feature."""
-    if not file.filename:
+def _save_draft_upload(filename: Optional[str], content: bytes) -> tuple[str, Path]:
+    """Validate extension, size, and filename before saving a draft upload safely."""
+    if not filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
-    ext = Path(file.filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}. Allowed: {', '.join(ALLOWED_EXTENSIONS)}")
+    safe_name = Path(filename).name
+    if not safe_name or safe_name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid filename")
 
-    content = await file.read()
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {ext}. Allowed: {', '.join(ALLOWED_EXTENSIONS)}",
+        )
+
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(status_code=400, detail="File too large (max 10MB)")
 
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    file_id = f"{uuid.uuid4().hex[:12]}_{file.filename}"
-    filepath = UPLOAD_DIR / file_id
-    filepath.write_bytes(content)
+    upload_root = UPLOAD_DIR.resolve()
+    upload_root.mkdir(parents=True, exist_ok=True)
+    file_id = f"{uuid.uuid4().hex[:12]}_{safe_name}"
+    filepath = (upload_root / file_id).resolve()
+    if not filepath.is_relative_to(upload_root):
+        raise HTTPException(status_code=400, detail="Invalid file path")
 
-    return {"file_id": file_id, "filename": file.filename, "size": len(content)}
+    filepath.write_bytes(content)
+    return file_id, filepath
+
+
+@router.post("/upload-draft")
+async def upload_draft(file: UploadFile = FileParam(...)):
+    """Upload a draft file for continue-from-draft feature."""
+    content = await file.read()
+    file_id, _ = _save_draft_upload(file.filename, content)
+    return {"file_id": file_id, "filename": Path(file.filename).name, "size": len(content)}
 
 
 @router.post("/analyze-draft", response_model=DraftAnalysisResponse)
 async def analyze_draft(file: UploadFile = FileParam(...)):
     """Upload and analyze a draft file — returns chapter breakdown."""
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="No filename provided")
-
-    ext = Path(file.filename).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
-
     content = await file.read()
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=400, detail="File too large (max 10MB)")
-
-    # Save temporarily for parsing
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    file_id = f"{uuid.uuid4().hex[:12]}_{file.filename}"
-    filepath = UPLOAD_DIR / file_id
-    filepath.write_bytes(content)
+    file_id, filepath = _save_draft_upload(file.filename, content)
 
     try:
         from core_v2.agents.ghostwriter.document_parser import DocumentParser
@@ -174,7 +182,7 @@ async def analyze_draft(file: UploadFile = FileParam(...)):
 
         return DraftAnalysisResponse(
             file_id=file_id,
-            filename=file.filename,
+            filename=Path(file.filename).name,
             total_chapters=parsed.total_chapters,
             total_words=parsed.total_words,
             chapters=[
@@ -217,11 +225,12 @@ async def get_reader_content(
         for chapter in part["chapters"]:
             chapter_num += 1
             html_parts = []
+            import html as _html
             for section in chapter["sections"]:
-                html_parts.append(f"<h3>{section['title']}</h3>")
+                html_parts.append(f"<h3>{_html.escape(str(section['title']))}</h3>")
                 for para in section["content"].split("\n\n"):
                     if para.strip():
-                        html_parts.append(f"<p>{para.strip()}</p>")
+                        html_parts.append(f"<p>{_html.escape(para.strip())}</p>")
             reader["chapters"].append({
                 "number": chapter_num,
                 "title": f"Chapter {chapter['number']}: {chapter['title']}",

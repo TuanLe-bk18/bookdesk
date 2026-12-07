@@ -97,7 +97,7 @@ async def create_api_key(
     # Check if user has API access
     from core.usage import get_usage_tracker
     tracker = get_usage_tracker()
-    if not tracker.has_feature(current_user.id, "api_access"):
+    if not tracker.has_feature(str(current_user.id), "api_access"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="API access requires a Pro or higher plan"
@@ -113,7 +113,7 @@ async def create_api_key(
             allowed_ips=request.allowed_ips,
         )
 
-        result = service.create_key(current_user.id, key_create)
+        result = service.create_key(str(current_user.id), key_create)
 
         return KeyResponse(
             id=result.id,
@@ -139,7 +139,7 @@ async def list_api_keys(
     service: APIKeyService = Depends(get_api_key_service)
 ):
     """List all API keys for the current user."""
-    keys = service.list_keys(current_user.id)
+    keys = service.list_keys(str(current_user.id))
 
     return [
         KeyInfoResponse(
@@ -166,7 +166,7 @@ async def get_api_key(
     service: APIKeyService = Depends(get_api_key_service)
 ):
     """Get details of a specific API key."""
-    key = service.get_key(key_id, current_user.id)
+    key = service.get_key(key_id, str(current_user.id))
 
     if not key:
         raise HTTPException(
@@ -196,7 +196,7 @@ async def revoke_api_key(
     service: APIKeyService = Depends(get_api_key_service)
 ):
     """Revoke (deactivate) an API key."""
-    if not service.revoke_key(key_id, current_user.id):
+    if not service.revoke_key(key_id, str(current_user.id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="API key not found"
@@ -212,7 +212,7 @@ async def delete_api_key(
     service: APIKeyService = Depends(get_api_key_service)
 ):
     """Permanently delete an API key."""
-    if not service.delete_key(key_id, current_user.id):
+    if not service.delete_key(key_id, str(current_user.id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="API key not found"
@@ -233,7 +233,7 @@ async def regenerate_api_key(
     This creates a new key value while keeping the same settings.
     The old key will no longer work.
     """
-    result = service.regenerate_key(key_id, current_user.id)
+    result = service.regenerate_key(key_id, str(current_user.id))
 
     if not result:
         raise HTTPException(

@@ -63,25 +63,59 @@ export class ApiError extends Error {
   }
 }
 
+function extractErrorMessage(data: unknown, fallback: string): string {
+  if (!data || typeof data !== "object") return fallback;
+  const detail = (data as Record<string, unknown>).detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail && typeof detail === "object") {
+    const d = detail as Record<string, unknown>;
+    if (typeof d.message === "string" && d.message.trim()) return d.message;
+    if (typeof d.error === "string" && d.error.trim()) return d.error;
+    return JSON.stringify(detail);
+  }
+  return fallback;
+}
+
+function getAuthHeaders(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  const headers: Record<string, string> = {};
+  try {
+    const sessionToken =
+      window.localStorage.getItem("bookdesk_session_token") ||
+      window.localStorage.getItem("session_token");
+    if (sessionToken) headers["X-Session-Token"] = sessionToken;
+    const accessToken =
+      window.localStorage.getItem("bookdesk_access_token") ||
+      window.localStorage.getItem("access_token");
+    if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return headers;
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
   const url = `${API_BASE}${path}`;
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
 
   const res = await fetch(url, {
+    ...options,
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
+      ...getAuthHeaders(),
       ...options.headers,
     },
-    ...options,
   });
 
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     throw new ApiError(
       res.status,
-      data?.detail || `API error: ${res.status}`,
+      extractErrorMessage(data, `API error: ${res.status}`),
       data,
     );
   }
@@ -192,15 +226,21 @@ export const jobs = {
     if (request.cover_template)
       formData.append("cover_template", request.cover_template);
     if (request.cover_image) formData.append("cover_image", request.cover_image);
+    if (request.glossary_ids && request.glossary_ids.length > 0) {
+      formData.append("glossary_ids", request.glossary_ids.join(","));
+    }
 
     const res = await fetch(`${API_BASE}/api/v2/publish`, {
       method: "POST",
+      headers: {
+        ...getAuthHeaders(),
+      },
       body: formData,
     });
 
     if (!res.ok) {
       const data = await res.json().catch(() => null);
-      throw new ApiError(res.status, data?.detail || "Upload failed", data);
+      throw new ApiError(res.status, extractErrorMessage(data, "Upload failed"), data);
     }
 
     const data = await res.json();
@@ -739,15 +779,24 @@ export const glossaries = {
     language_pair: string;
     entries: GlossaryEntry[];
   }> {
-    // Export returns a file download, so we use terms list instead
-    const termsData = await apiFetch<{
-      terms: Array<Record<string, unknown>>;
-    }>(`${GLOSSARY_BASE}/${glossaryId}/terms?limit=1000`);
+    // Paginate within backend limit (max 200 per page)
+    const allTerms: Array<Record<string, unknown>> = [];
+    let page = 1;
+    const limit = 200;
+    while (true) {
+      const termsData = await apiFetch<{
+        terms: Array<Record<string, unknown>>;
+      }>(`${GLOSSARY_BASE}/${glossaryId}/terms?page=${page}&limit=${limit}`);
+      const batch = termsData.terms || [];
+      allTerms.push(...batch);
+      if (batch.length < limit) break;
+      page += 1;
+    }
 
     return {
       glossary_name: glossaryId,
       language_pair: "",
-      entries: termsData.terms.map((t) => ({
+      entries: allTerms.map((t) => ({
         id: t.id as string,
         source_term: t.source_term as string,
         target_term: t.target_term as string,

@@ -8,7 +8,8 @@ from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Request
 
-from api.deps import queue, manager, get_processor, chunk_cache, get_current_user_id
+from api.deps import queue, manager, get_processor, chunk_cache, get_current_user_id, is_auth_required
+from api.services.file_handler import validate_job_file_path, _is_sensitive_path, PROJECT_ROOT
 from api.models import (
     JobCreate, JobUpdate, JobResponse, JobProgressResponse, ProgressStep
 )
@@ -60,7 +61,8 @@ async def list_jobs(
 async def create_job(
     request: Request,
     job_data: JobCreate,
-    background_tasks: BackgroundTasks
+    background_tasks: BackgroundTasks,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Create a new translation job
@@ -91,10 +93,26 @@ async def create_job(
     except Exception:
         pass  # Quota check not critical for V1
 
-    # Validate input file exists
-    input_path = Path(job_data.input_file)
-    if not input_path.exists():
+    # Validate input and output paths against traversal / sensitive files
+    if not job_data.input_file or "\x00" in job_data.input_file or ".." in Path(job_data.input_file).parts:
+        raise HTTPException(status_code=403, detail="Invalid input file path")
+    if _is_sensitive_path(Path(job_data.input_file)):
+        raise HTTPException(status_code=403, detail="Access denied: sensitive file cannot be used as job path")
+
+    try:
+        validate_job_file_path(job_data.output_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+    raw_in = Path(job_data.input_file)
+    probe_in = raw_in if raw_in.is_absolute() else (PROJECT_ROOT / raw_in)
+    if not probe_in.exists():
         raise HTTPException(status_code=404, detail=f"Input file not found: {job_data.input_file}")
+
+    try:
+        input_path = validate_job_file_path(job_data.input_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
     # UI v1.1: Map UI parameters to backend parameters
     layout_mode = job_data.layout_mode
@@ -175,7 +193,8 @@ async def create_job(
         chunk_size=chunk_size,
         input_format=input_path.suffix[1:] if input_path.suffix else 'txt',
         output_format=output_formats_requested[0] if output_formats_requested else job_data.output_format,
-        metadata=metadata_dict
+        metadata=metadata_dict,
+        user_id=user_id,
     )
     logger.debug(f"Job created, returned metadata: {job.metadata}")
 
@@ -205,7 +224,7 @@ async def create_job(
 
 
 @router.get("/api/jobs/{job_id}", response_model=JobResponse)
-async def get_job(job_id: str):
+async def get_job(job_id: str, user_id: str = Depends(get_current_user_id)):
     """
     Get detailed information about a specific job
 
@@ -214,6 +233,8 @@ async def get_job(job_id: str):
     job = queue.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    if is_auth_required() and getattr(job, "user_id", None) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     return JobResponse(
         job_id=job.job_id,
@@ -383,7 +404,8 @@ async def get_job_progress(job_id: str):
 async def update_job(
     job_id: str,
     update: JobUpdate,
-    request: Request = None
+    request: Request = None,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Update a job's status or priority
@@ -395,8 +417,12 @@ async def update_job(
     job = queue.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    if is_auth_required() and getattr(job, "user_id", None) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if update.status:
+        if update.status in ("completed", "running", "queued"):
+            raise HTTPException(status_code=400, detail=f"Cannot manually set status to '{update.status}'")
         job.status = update.status
     if update.priority is not None:
         job.priority = update.priority
@@ -432,13 +458,20 @@ async def update_job(
 @router.delete("/api/jobs/{job_id}")
 async def delete_job(
     job_id: str,
-    request: Request = None
+    request: Request = None,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Delete a job (only if completed, failed, or cancelled)
 
     - **job_id**: Job ID to delete
     """
+    if is_auth_required():
+        job = queue.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        if getattr(job, "user_id", None) != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
     if queue.delete_job(job_id):
         # Broadcast delete event
         await manager.broadcast({
@@ -492,7 +525,8 @@ async def restart_job(job_id: str):
 @router.post("/api/jobs/{job_id}/cancel")
 async def cancel_job(
     job_id: str,
-    request: Request = None
+    request: Request = None,
+    user_id: str = Depends(get_current_user_id),
 ):
     """
     Cancel a pending, queued, or running job
@@ -502,6 +536,8 @@ async def cancel_job(
     job = queue.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+    if is_auth_required() and getattr(job, "user_id", None) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     processor = get_processor()
 

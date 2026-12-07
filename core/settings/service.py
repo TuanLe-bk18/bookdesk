@@ -40,7 +40,11 @@ try:
         else:
             key = Fernet.generate_key().decode()
             key_file.parent.mkdir(parents=True, exist_ok=True)
-            key_file.write_text(key)
+            fd = os.open(str(key_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                os.write(fd, key.encode())
+            finally:
+                os.close(fd)
             logger.info("Generated new encryption key for settings")
     if key:
         _fernet = Fernet(key.encode() if isinstance(key, str) else key)

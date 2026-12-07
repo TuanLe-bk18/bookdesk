@@ -315,6 +315,7 @@ class APSV2Service:
         cover_template: Optional[str] = None,  # Pre-built cover template id (see cover_templates)
         cover_image: Optional[str] = None,  # Path to a user-supplied cover image (wins over template)
         thinking_level: Optional[str] = None,  # Thinking level: 'high', 'medium', 'low', 'off'
+        glossary_ids: Optional[List[str]] = None,  # Explicit glossary IDs to inject
     ) -> Dict:
         """Create and start a new publishing job."""
         UnifiedLLMClient.resolve_text_provider(provider, model, self.provider)
@@ -396,6 +397,7 @@ class APSV2Service:
             "job_start_time": time.time(),
             # NOTE: api_key intentionally NOT stored in job record (security)
             "eqs": self._last_eqs_report,  # EQS extraction quality (Sprint 9)
+            "glossary_ids": glossary_ids or [],
             "user_id": user_id,
         }
 
@@ -414,6 +416,7 @@ class APSV2Service:
             docx_template=docx_template, pdf_template=pdf_template,
             cover_template=cover_template, cover_image=cover_image,
             provider=provider, model=model, thinking_level=active_thinking_level,
+            glossary_ids=glossary_ids,
         ))
         self._job_tasks[job_id] = task
 
@@ -423,8 +426,24 @@ class APSV2Service:
 
     async def _process_job_with_limit(self, job_id: str, content: str, **kwargs):
         """Wrapper that enforces the (cross-worker) concurrency limit before processing."""
-        async with self._coordinator.acquire_slot(job_id):
-            await self._process_job(job_id, content, **kwargs)
+        try:
+            async with self._coordinator.acquire_slot(job_id):
+                await self._process_job(job_id, content, **kwargs)
+        except asyncio.CancelledError:
+            job = self._jobs.get(job_id)
+            if job is not None and job.get("status") not in (JobStatusV2.FAILED, JobStatusV2.COMPLETE):
+                job["status"] = JobStatusV2.CANCELLED
+                job["error"] = job.get("error") or "Job cancelled"
+                try:
+                    await run_blocking(
+                        self._repo.mark_failed,
+                        job_id,
+                        "Job cancelled by user",
+                        job.get("usage_stats"),
+                    )
+                except Exception:
+                    pass
+            raise
 
     async def _process_job(
         self,
@@ -439,6 +458,7 @@ class APSV2Service:
         cover_template: Optional[str] = None,
         cover_image: Optional[str] = None,
         thinking_level: Optional[str] = None,
+        glossary_ids: Optional[List[str]] = None,
     ):
         """Process job in background."""
         job = self._jobs.get(job_id)
@@ -524,6 +544,7 @@ class APSV2Service:
             llm_client=llm_client,
             output_dir=self.output_dir,
             concurrency=int(os.environ.get("PUBLISHER_CONCURRENCY", "3")),
+            glossary_ids=glossary_ids if glossary_ids is not None else (job.get("glossary_ids") or None),
         )
 
         llm_client.restore_usage_stats(previous_usage)
@@ -683,18 +704,23 @@ class APSV2Service:
                             job["output_paths"][fmt] = str(produced)
                         else:
                             # md / txt / html — plain text-ish targets, no cover concept
-                            format_enum = OutputFormat(fmt)
-                            success = await converter.convert(
-                                content=result.assembled_content,
-                                output_format=format_enum,
-                                output_path=output_path,
-                                title=doc_title,
-                                author=doc_author,
-                            )
-                            if success:
+                            fmt_norm = "md" if fmt == "markdown" else fmt
+                            if fmt_norm == "txt":
+                                output_path.write_text(result.assembled_content, encoding="utf-8")
                                 job["output_paths"][fmt] = str(output_path)
                             else:
-                                raise RuntimeError("converter returned failure (see server log)")
+                                format_enum = OutputFormat(fmt_norm)
+                                success = await converter.convert(
+                                    content=result.assembled_content,
+                                    output_format=format_enum,
+                                    output_path=output_path,
+                                    title=doc_title,
+                                    author=doc_author,
+                                )
+                                if success:
+                                    job["output_paths"][fmt] = str(output_path)
+                                else:
+                                    raise RuntimeError("converter returned failure (see server log)")
                         logger.info(f"[{job_id}] Additional format created: {fmt}")
                     except Exception as e:
                         # NEVER swallow: the job stays usable, but the miss is
@@ -885,8 +911,10 @@ class APSV2Service:
             logger.info(f"[{job_id}] Job completed: {job['status']}")
 
         except asyncio.CancelledError:
-            job["status"] = JobStatusV2.CANCELLED
-            job["error"] = "Job cancelled"
+            # Preserve timeout failure if watchdog already marked this job as FAILED
+            if job.get("status") != JobStatusV2.FAILED:
+                job["status"] = JobStatusV2.CANCELLED
+                job["error"] = "Job cancelled"
             if llm_client:
                 job["usage_stats"] = llm_client.get_usage_stats()
             await run_blocking(

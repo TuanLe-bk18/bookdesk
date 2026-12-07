@@ -8,6 +8,30 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useBookV2ReaderContent } from "@/lib/api/hooks";
 import { useLocale } from "@/lib/i18n";
 
+function decodeEntities(s: string): string {
+  return s
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function parseSafeChapterHtml(html: string): { tag: "h3" | "p"; text: string }[] {
+  const blocks: { tag: "h3" | "p"; text: string }[] = [];
+  const regex = /<(h3|p)[^>]*>([\s\S]*?)<\/\1>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(html)) !== null) {
+    const tag = match[1].toLowerCase() === "h3" ? "h3" : "p";
+    const text = decodeEntities(match[2].replace(/<[^>]+>/g, "").trim());
+    if (text) blocks.push({ tag, text });
+  }
+  if (blocks.length === 0 && html.trim()) {
+    blocks.push({ tag: "p", text: decodeEntities(html.replace(/<[^>]+>/g, "").trim()) });
+  }
+  return blocks;
+}
+
 export default function BookV2ReadPage({
   params,
 }: {
@@ -97,10 +121,19 @@ export default function BookV2ReadPage({
               {chapter.title}
             </h2>
             <div
-              className="prose prose-sm max-w-none leading-relaxed"
+              className="prose prose-sm max-w-none leading-relaxed space-y-3"
               style={{ color: "var(--fg-secondary)" }}
-              dangerouslySetInnerHTML={{ __html: chapter.content }}
-            />
+            >
+              {parseSafeChapterHtml(chapter.content).map((node, i) =>
+                node.tag === "h3" ? (
+                  <h3 key={i} className="text-base font-semibold pt-2" style={{ color: "var(--fg-primary)" }}>
+                    {node.text}
+                  </h3>
+                ) : (
+                  <p key={i}>{node.text}</p>
+                ),
+              )}
+            </div>
           </CardContent>
         </Card>
       )}

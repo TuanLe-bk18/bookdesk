@@ -69,10 +69,20 @@ class AuthService:
 
     def _ensure_admin_exists(self):
         """Ensure default admin user exists."""
+        from config.settings import get_settings
+
+        sec_mode = (getattr(get_settings(), "security_mode", "development") or "development").strip().lower()
+        env_password = os.getenv("ADMIN_DEFAULT_PASSWORD")
+        if sec_mode == "production" and (not env_password or env_password == "admin123456"):
+            logger.warning(
+                "Skipping default admin creation in production because ADMIN_DEFAULT_PASSWORD is not securely set."
+            )
+            return
+
         admin = self.db.get_user_by_email("admin@aipublisher.dev")
         if not admin:
             # Create default admin (change password on first login!)
-            default_password = os.getenv("ADMIN_DEFAULT_PASSWORD", "admin123456")
+            default_password = env_password or "admin123456"
             admin_user = User(
                 email="admin@aipublisher.dev",
                 username="admin",

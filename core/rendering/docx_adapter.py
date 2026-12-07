@@ -30,6 +30,7 @@ Usage:
 """
 
 import logging
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -78,6 +79,16 @@ logger = logging.getLogger(__name__)
 # mono font when Consolas is absent).
 _CODE_FONT = "Consolas"
 
+# XML 1.0 illegal control characters (excludes \t \n \r)
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _clean_xml_text(text: Optional[str]) -> str:
+    """Strip control characters disallowed in XML 1.0 / python-docx."""
+    if not text:
+        return ""
+    return _XML_ILLEGAL_RE.sub("", text)
+
 
 # ============================================================================
 # Main Rendering Function
@@ -113,7 +124,7 @@ def _render_title_page(doc: Document, ast: DocumentAST, title: Optional[str]) ->
         doc.add_paragraph()
     tp = doc.add_paragraph()
     tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    tr = tp.add_run(title or md.title or "")
+    tr = tp.add_run(_clean_xml_text(title or md.title or ""))
     tr.bold = True
     tr.font.size = Pt(26)
     tr.font.name = heading_font
@@ -121,7 +132,7 @@ def _render_title_page(doc: Document, ast: DocumentAST, title: Optional[str]) ->
         doc.add_paragraph()
         ap = doc.add_paragraph()
         ap.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        ar = ap.add_run(md.author)
+        ar = ap.add_run(_clean_xml_text(md.author))
         ar.font.size = Pt(15)
         ar.font.name = heading_font
     doc.add_page_break()
@@ -174,7 +185,7 @@ def _add_running_header_footer(doc: Document, ast: DocumentAST, title: Optional[
 
     header = section.header
     hp = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
-    hp.text = title or ast.metadata.title or ""
+    hp.text = _clean_xml_text(title or ast.metadata.title or "")
     hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     footer = section.footer
@@ -191,6 +202,7 @@ def render_docx_from_ast(
     title_page: bool = False,
     toc: bool = False,
     header_footer: bool = False,
+    allowed_asset_dir: Optional[Path] = None,
 ) -> None:
     """
     Render DocumentAST to DOCX format.
@@ -244,7 +256,7 @@ def render_docx_from_ast(
     # Render each block
     for idx, block in enumerate(ast.blocks):
         try:
-            _render_block(doc, block, ast)
+            _render_block(doc, block, ast, allowed_asset_dir=allowed_asset_dir)
         except Exception as e:
             logger.error(f"Error rendering block {idx} ({block.block_type}): {e}")
             # Continue rendering other blocks
@@ -286,9 +298,9 @@ def _setup_document_properties(
     """Set document core properties and page geometry from AST metadata."""
     # Set core properties
     props = doc.core_properties
-    props.title = title or ast.metadata.title or ""
-    props.author = ast.metadata.author or ""
-    props.language = ast.metadata.language
+    props.title = _clean_xml_text(title or ast.metadata.title or "")
+    props.author = _clean_xml_text(ast.metadata.author or "")
+    props.language = _clean_xml_text(ast.metadata.language or "")
 
     # Page geometry from metadata — parity with the legacy layout engine, which
     # applies page size + margins. python-docx defaults to US Letter otherwise,
@@ -312,7 +324,12 @@ def _setup_document_properties(
 # Block Rendering Dispatch
 # ============================================================================
 
-def _render_block(doc: Document, block: Block, ast: DocumentAST) -> None:
+def _render_block(
+    doc: Document,
+    block: Block,
+    ast: DocumentAST,
+    allowed_asset_dir: Optional[Path] = None,
+) -> None:
     """
     Dispatch block rendering based on block type.
 
@@ -344,7 +361,7 @@ def _render_block(doc: Document, block: Block, ast: DocumentAST) -> None:
     elif isinstance(block, TableBlock):
         _render_table(doc, block, ast)
     elif isinstance(block, Figure):
-        _render_figure(doc, block, ast)
+        _render_figure(doc, block, ast, allowed_asset_dir=allowed_asset_dir)
     elif isinstance(block, ListBlock):
         _render_list(doc, block, ast)
     elif isinstance(block, Caption):
@@ -379,7 +396,7 @@ def _render_heading(doc: Document, heading: Heading, ast: DocumentAST) -> None:
         text = heading.text
 
     # Add heading paragraph with built-in Word style
-    p = doc.add_paragraph(text, style=word_style)
+    p = doc.add_paragraph(_clean_xml_text(text), style=word_style)
 
     # Override the default heading style with our custom formatting
     # Get first run and apply our font style
@@ -402,7 +419,7 @@ def _emit_runs(p, runs, font_style=None, force_bold: bool = False) -> None:
     style). *force_bold* bolds every run (table header cells).
     """
     for span in runs:
-        run = p.add_run(span.text)
+        run = p.add_run(_clean_xml_text(span.text))
         if font_style is not None:
             _apply_font_style(run, font_style)
         if span.bold or force_bold:
@@ -447,7 +464,7 @@ def _render_paragraph(doc: Document, para: Paragraph, ast: DocumentAST) -> None:
     if para.runs:
         _emit_runs(p, para.runs, style.font)
     else:
-        run = p.add_run(para.text)
+        run = p.add_run(_clean_xml_text(para.text))
         _apply_font_style(run, style.font)
 
     # Apply styling
@@ -470,7 +487,7 @@ def _render_blockquote(doc: Document, quote: Blockquote, ast: DocumentAST) -> No
     # Add attribution if present
     if quote.attribution:
         attr_p = doc.add_paragraph()
-        attr_run = attr_p.add_run(f"— {quote.attribution}")
+        attr_run = attr_p.add_run(_clean_xml_text(f"— {quote.attribution}"))
         attr_run.font.italic = True
         attr_run.font.size = Pt(10.0)
         attr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -484,7 +501,7 @@ def _render_epigraph(doc: Document, epigraph: Epigraph, ast: DocumentAST) -> Non
 
     # Add epigraph text
     p = doc.add_paragraph()
-    run = p.add_run(epigraph.text)
+    run = p.add_run(_clean_xml_text(epigraph.text))
 
     # Apply styling
     _apply_font_style(run, style.font)
@@ -493,7 +510,7 @@ def _render_epigraph(doc: Document, epigraph: Epigraph, ast: DocumentAST) -> Non
     # Add attribution if present
     if epigraph.attribution:
         attr_p = doc.add_paragraph()
-        attr_run = attr_p.add_run(f"— {epigraph.attribution}")
+        attr_run = attr_p.add_run(_clean_xml_text(f"— {epigraph.attribution}"))
         attr_run.font.italic = True
         attr_run.font.size = style.font.size_pt
         attr_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -507,7 +524,7 @@ def _render_scene_break(doc: Document, scene_break: SceneBreak, ast: DocumentAST
 
     # Add scene break symbol
     p = doc.add_paragraph()
-    run = p.add_run(scene_break.symbol)
+    run = p.add_run(_clean_xml_text(scene_break.symbol))
 
     # Apply styling
     _apply_font_style(run, style.font)
@@ -558,7 +575,7 @@ def _render_equation(doc: Document, equation: Equation, ast: DocumentAST) -> Non
         if equation.number:
             text += f"  ({equation.number})"
 
-        run = p.add_run(text)
+        run = p.add_run(_clean_xml_text(text))
         run.font.name = "Cambria Math"
         run.font.size = Pt(11.0)
         logger.debug(f"Rendered display equation with LaTeX fallback: {equation.latex[:50]}")
@@ -567,7 +584,7 @@ def _render_equation(doc: Document, equation: Equation, ast: DocumentAST) -> Non
         # Inline equation: no OMML support for inline mode yet (requires different XML structure)
         # TODO: Implement inline OMML rendering (requires <m:oMath> without <m:oMathPara>)
         text = f"$ {equation.latex} $"
-        run = p.add_run(text)
+        run = p.add_run(_clean_xml_text(text))
         run.font.name = "Cambria Math"
         run.font.size = Pt(11.0)
         logger.debug(f"Rendered inline equation with LaTeX: {equation.latex[:30]}")
@@ -588,13 +605,13 @@ def _render_theorem_box(doc: Document, theorem: TheoremBox, ast: DocumentAST) ->
     if theorem.number:
         title_text = f"{theorem.title} {theorem.number}"
 
-    title_run = title_p.add_run(title_text)
+    title_run = title_p.add_run(_clean_xml_text(title_text))
     title_run.bold = True
     title_run.font.size = Pt(11.0)
 
     # Add theorem content
     content_p = doc.add_paragraph()
-    content_run = content_p.add_run(theorem.content)
+    content_run = content_p.add_run(_clean_xml_text(theorem.content))
 
     # Apply styling
     _apply_font_style(content_run, style.font)
@@ -614,7 +631,7 @@ def _render_proof_box(doc: Document, proof: ProofBox, ast: DocumentAST) -> None:
 
     # Add proof content
     content_p = doc.add_paragraph()
-    content_run = content_p.add_run(proof.content)
+    content_run = content_p.add_run(_clean_xml_text(proof.content))
 
     # Apply styling
     _apply_font_style(content_run, style.font)
@@ -622,7 +639,7 @@ def _render_proof_box(doc: Document, proof: ProofBox, ast: DocumentAST) -> None:
 
     # Add QED symbol
     qed_p = doc.add_paragraph()
-    qed_run = qed_p.add_run(proof.qed_symbol)
+    qed_run = qed_p.add_run(_clean_xml_text(proof.qed_symbol))
     qed_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
     logger.debug(f"Rendered proof box")
@@ -637,7 +654,7 @@ def _render_reference_entry(doc: Document, ref: ReferenceEntry, ast: DocumentAST
     else:
         text = ref.citation
 
-    run = p.add_run(text)
+    run = p.add_run(_clean_xml_text(text))
     run.font.size = Pt(10.0)
 
     # Hanging indent for references
@@ -672,7 +689,7 @@ def _render_table(doc: Document, table_block: TableBlock, ast: DocumentAST) -> N
 
     if table_block.caption:
         cap = doc.add_paragraph()
-        run = cap.add_run(table_block.caption)
+        run = cap.add_run(_clean_xml_text(table_block.caption))
         run.font.italic = True
         run.font.size = Pt(10.0)
         cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -680,7 +697,12 @@ def _render_table(doc: Document, table_block: TableBlock, ast: DocumentAST) -> N
     logger.debug(f"Rendered table: {len(rows)}x{n_cols}")
 
 
-def _render_figure(doc: Document, figure: Figure, ast: DocumentAST) -> None:
+def _render_figure(
+    doc: Document,
+    figure: Figure,
+    ast: DocumentAST,
+    allowed_asset_dir: Optional[Path] = None,
+) -> None:
     """Embed the figure image, else a captioned placeholder.
 
     Preference order: carried ``image_bytes`` (survives a round trip) → a
@@ -705,26 +727,33 @@ def _render_figure(doc: Document, figure: Figure, ast: DocumentAST) -> None:
 
     if not added:
         try:
-            if ref and not ref.startswith(("embedded", "/word/")) and Path(ref).is_file():
-                if figure.width_pt:
-                    doc.add_picture(ref, width=Inches(figure.width_pt / 72.0))
-                else:
-                    doc.add_picture(ref)
-                added = True
+            if (
+                ref
+                and not ref.startswith(("embedded", "/word/"))
+                and allowed_asset_dir is not None
+            ):
+                ref_path = Path(ref).resolve()
+                allowed_root = Path(allowed_asset_dir).resolve()
+                if ref_path.is_relative_to(allowed_root) and ref_path.is_file():
+                    if figure.width_pt:
+                        doc.add_picture(str(ref_path), width=Inches(figure.width_pt / 72.0))
+                    else:
+                        doc.add_picture(str(ref_path))
+                    added = True
         except Exception as e:
             logger.warning(f"Figure image add failed ({ref}): {e}")
 
     if not added:
         placeholder = doc.add_paragraph()
         label = figure.alt_text or figure.caption or ref or "image"
-        run = placeholder.add_run(f"[Figure: {label}]")
+        run = placeholder.add_run(_clean_xml_text(f"[Figure: {label}]"))
         run.font.italic = True
         placeholder.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     if figure.caption:
         cap = doc.add_paragraph()
         prefix = f"Hình {figure.number}. " if figure.number else ""
-        run = cap.add_run(prefix + figure.caption)
+        run = cap.add_run(_clean_xml_text(prefix + figure.caption))
         run.font.italic = True
         run.font.size = Pt(10.0)
         cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -754,7 +783,7 @@ def _render_caption(doc: Document, caption: Caption, ast: DocumentAST) -> None:
     label = ""
     if caption.target and caption.number:
         label = f"{caption.target.capitalize()} {caption.number}. "
-    run = paragraph.add_run(label + caption.text)
+    run = paragraph.add_run(_clean_xml_text(label + caption.text))
     run.font.italic = True
     run.font.size = Pt(10.0)
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -779,7 +808,7 @@ def _render_toc_entry(doc: Document, para: Paragraph, ast: DocumentAST) -> None:
     fmt.first_line_indent = Pt(0)
     fmt.space_after = Pt(2.0)
     body_font = ast.styles.body.font
-    r = p.add_run(f"{para.text}\t{para.page}")
+    r = p.add_run(_clean_xml_text(f"{para.text}\t{para.page}"))
     r.font.size = Pt(body_font.size_pt)
     if body_font.family:
         r.font.name = body_font.family

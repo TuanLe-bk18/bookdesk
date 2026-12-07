@@ -293,12 +293,20 @@ class BatchProcessor:
                 progress_callback(batch)
 
 
-            # Read file content - pass path for Vision mode
-            content = str(batch_file.file_path)
+            # Read file content: pass path for PDF (Vision/PDF reader reads disk),
+            # extract actual text for non-PDF files so path strings are never translated.
+            file_path = Path(batch_file.file_path)
+            if file_path.suffix.lower() == ".pdf":
+                content = str(file_path)
+            else:
+                from core.batch_processor import read_document
+                content = read_document(file_path)
+                if not content or not content.strip():
+                    raise ValueError(f"Empty or unreadable document: {file_path.name}")
 
             # Smart Routing (Phase 3.2)
             # Analyze document to check if Vision is actually needed
-            complexity, pipeline = self.analyzer.analyze(str(batch_file.file_path))
+            complexity, pipeline = self.analyzer.analyze(str(file_path))
             logger.info(
                 f"[Batch:{batch.batch_id}] File Analysis {batch_file.filename}: "
                 f"Math={complexity.math_count}, "
@@ -330,13 +338,16 @@ class BatchProcessor:
                 if progress_callback:
                     progress_callback(batch)
 
+            formats = batch.output_formats or ["docx"]
+            primary_fmt = formats[0]
+
             # Process with publisher
             job = await self.publisher.publish(
                 source_text=content,
                 source_lang=batch.source_language,
                 target_lang=batch.target_language,
                 profile_id=batch.profile_id,
-                output_format=batch.output_formats[0] if batch.output_formats else "docx",
+                output_format=primary_fmt,
                 progress_callback=file_progress,
                 use_vision=effective_use_vision,
             )
@@ -347,10 +358,27 @@ class BatchProcessor:
                 batch_file.progress = 100.0
                 batch_file.job_id = job.job_id
 
-                # Store output paths
+                # Store primary output path
                 if job.output_path:
-                    fmt = batch.output_formats[0] if batch.output_formats else "docx"
-                    batch_file.output_paths[fmt] = job.output_path
+                    batch_file.output_paths[primary_fmt] = job.output_path
+
+                # Convert remaining requested output formats
+                if len(formats) > 1 and job.assembled_content:
+                    for extra_fmt in formats[1:]:
+                        try:
+                            extra_path = await self.publisher._convert(
+                                content=job.assembled_content,
+                                output_format=extra_fmt,
+                                title=(job.dna.title if job.dna and job.dna.title else file_path.stem),
+                                author=(job.dna.author if job.dna and job.dna.author else ""),
+                                job_id=job.job_id,
+                                dna=job.dna,
+                                profile_id=batch.profile_id,
+                                target_lang=batch.target_language,
+                            )
+                            batch_file.output_paths[extra_fmt] = extra_path
+                        except Exception as conv_err:
+                            logger.warning(f"[Batch:{batch.batch_id}] Extra format {extra_fmt} failed: {conv_err}")
 
                 batch_file.completed_at = datetime.now()
                 batch.completed_files += 1

@@ -42,8 +42,10 @@ logger = logging.getLogger(__name__)
 # from their display font here. It appears ONLY in running head/foot furniture,
 # never in body prose, so it is a near-perfect anchor.
 _PUA = frozenset(chr(c) for c in range(0xE000, 0xF900))
-_SEP_CHARS = "◆❖•·▪●■♦♢◇‹›|–—"  # visible separators sometimes used instead of a PUA glyph
-_SEP_CLASS = "[" + re.escape(_SEP_CHARS) + "-]"
+_DECORATIVE_SEP_CHARS = "◆❖•·▪●■♦♢◇‹›"
+_DECORATIVE_SEP_CLASS = "[" + re.escape(_DECORATIVE_SEP_CHARS) + "\uE000-\uF8FF]"
+_SEP_CHARS = _DECORATIVE_SEP_CHARS + "|–—"  # visible separators sometimes used instead of a PUA glyph
+_SEP_CLASS = "[" + re.escape(_SEP_CHARS) + "\uE000-\uF8FF]"
 
 _SENT_END = re.compile(r"[.!?…”\"’)]\s*$")
 _PAGENUM = r"\d{1,4}"
@@ -237,22 +239,28 @@ def detect_inline_furniture_tokens(text: str, *, floor: int = 5) -> dict[str, st
     return tokens
 
 
-def _build_stamp_re(raw_tokens: list[str]) -> re.Pattern:
+def _build_stamp_re(raw_tokens: list[str]) -> Optional[re.Pattern]:
     # Anchor on the token CORE (no page number, no separators) so a token whose
     # representative spelling happened to include a page number still matches
     # every page's variant, and match case-insensitively so an ALL-CAPS running
     # header matches a Title-Case token (and vice-versa).
     cores = {c for c in (_core(r) for r in raw_tokens) if c}
+    if not cores:
+        return None
     alt = "|".join(sorted((re.escape(c) for c in cores), key=len, reverse=True))
     sep = _SEP_CLASS
+    dec_sep = _DECORATIVE_SEP_CLASS
     num = _PAGENUM
+    # Restrict token-free branches to decorative/PUA glyphs so normal prose
+    # ranges ("1939–1945"), em-dashes ("1984—the"), and markdown tables ("| 120 |")
+    # are never stripped.
     pattern = (
-        rf"{num}\s*{sep}+\s*(?:{alt})"      # 12 ◆ TITLE
-        rf"|(?:{alt})\s*{sep}+\s*{num}"     # AUTHOR ◆ 12
-        rf"|{num}\s*{sep}+\s*{num}"         # 12 ◆ 13
-        rf"|(?:{alt})\s*{sep}+"             # TITLE ◆
-        rf"|{sep}+\s*(?:{alt})"             # ◆ TITLE
-        rf"|{num}\s*{sep}+|{sep}+\s*{num}"  # leftover  12 ◆  /  ◆ 12
+        rf"{num}\s*{sep}+\s*(?:{alt})"          # 12 ◆ TITLE
+        rf"|(?:{alt})\s*{sep}+\s*{num}"         # AUTHOR ◆ 12
+        rf"|{num}\s*{dec_sep}+\s*{num}"         # 12 ◆ 13 (decorative sep only)
+        rf"|(?:{alt})\s*{sep}+"                 # TITLE ◆
+        rf"|{sep}+\s*(?:{alt})"                 # ◆ TITLE
+        rf"|{num}\s*{dec_sep}+|{dec_sep}+\s*{num}"  # leftover 12 ◆ / ◆ 12 (decorative sep only)
     )
     return re.compile(pattern, re.UNICODE | re.IGNORECASE)
 
@@ -278,6 +286,8 @@ def strip_running_furniture(text: str, *, floor: int = 5) -> tuple[str, Furnitur
     report.tokens = tokens
 
     stamp_re = _build_stamp_re(list(tokens.values()))
+    if stamp_re is None:
+        return text, report
     token_forms = set(tokens)
 
     out: list[str] = []

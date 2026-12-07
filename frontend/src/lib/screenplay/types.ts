@@ -37,11 +37,11 @@ export type SceneElement = DialogueBlock | ActionBlock;
 
 export interface Scene {
   scene_number: number;
-  heading: SceneHeading;
+  heading: SceneHeading | string;
   summary: string;
   characters_present: string[];
   emotional_beat: string;
-  elements: SceneElement[];
+  elements?: SceneElement[];
   page_count?: number;
 }
 

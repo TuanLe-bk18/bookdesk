@@ -125,9 +125,11 @@ class SemanticChunker:
         text = text.strip()
         length = len(text)
 
-        # Small document - keep as one
+        # Small document - keep as one (still enforce token cap & metadata)
         if length <= self.SMALL_DOC:
-            return self._single_chunk(text)
+            chunks = self._single_chunk(text)
+            self._finalize_chunks(chunks)
+            return chunks
 
         # Try to find chapter/section boundaries
         chapters = self._find_chapters(text)
@@ -347,10 +349,10 @@ class SemanticChunker:
 Document sample:
 {sample}
 
-Return ONLY a JSON array of character positions where splits should occur, e.g.:
-[1500, 3200, 5800]
+Return ONLY a JSON object with a "boundaries" array of integer character positions where splits should occur, e.g.:
+{{"boundaries": [1500, 3200, 5800]}}
 
-If no clear boundaries, return empty array: []
+If no clear boundaries, return: {{"boundaries": []}}
 """
 
         try:
@@ -359,9 +361,10 @@ If no clear boundaries, return empty array: []
                 response_format={"type": "json_object"}
             )
 
-            boundaries = json.loads(response.content)
+            parsed = json.loads(response.content)
+            boundaries = parsed.get("boundaries", []) if isinstance(parsed, dict) else parsed
             if isinstance(boundaries, list):
-                return [b for b in boundaries if isinstance(b, int)]
+                return [b for b in boundaries if type(b) is int and 0 < b < len(text)]
         except Exception as e:
             # Failed to call LLM or parse response as JSON boundaries. Log the
             # cause instead of silently swallowing, then fall through to [].
@@ -372,7 +375,8 @@ If no clear boundaries, return empty array: []
     def _chunk_by_boundaries(self, text: str, boundaries: List[int]) -> List[SemanticChunk]:
         """Chunk by detected boundaries."""
         chunks = []
-        boundaries = [0] + sorted(boundaries) + [len(text)]
+        valid = sorted({b for b in boundaries if type(b) is int and 0 < b < len(text)})
+        boundaries = [0] + valid + [len(text)]
 
         for i in range(len(boundaries) - 1):
             start, end = boundaries[i], boundaries[i + 1]

@@ -84,11 +84,12 @@ async def get_my_usage_stats(
 
     Returns usage for the specified period (defaults to current month).
     """
-    stats = tracker.get_stats(current_user.id, period)
-    quota = tracker.get_quota(current_user.id)
+    uid = str(current_user.id)
+    stats = tracker.get_stats(uid, period)
+    quota = tracker.get_quota(uid)
 
     return UsageStatsResponse(
-        user_id=current_user.id,
+        user_id=uid,
         period=stats.period,
         total_jobs=stats.total_jobs,
         total_tokens=stats.total_tokens,
@@ -120,7 +121,7 @@ async def get_my_quota(
     tracker: UsageTracker = Depends(get_usage_tracker)
 ):
     """Get current user's quota configuration."""
-    quota = tracker.get_quota(current_user.id)
+    quota = tracker.get_quota(str(current_user.id))
 
     return QuotaResponse(
         plan=quota.plan.value,
@@ -149,7 +150,7 @@ async def check_quota(
 
     Use this before starting a translation to verify quota.
     """
-    result = tracker.check_quota(current_user.id, tokens, pages)
+    result = tracker.check_quota(str(current_user.id), tokens, pages)
 
     return QuotaCheckResponse(
         allowed=result["allowed"],
@@ -169,10 +170,11 @@ async def get_usage_history(
     tracker: UsageTracker = Depends(get_usage_tracker)
 ):
     """Get detailed usage history."""
-    records = tracker.get_history(current_user.id, period, limit, offset)
+    uid = str(current_user.id)
+    records = tracker.get_history(uid, period, limit, offset)
 
     return {
-        "user_id": current_user.id,
+        "user_id": uid,
         "period": period,
         "count": len(records),
         "records": [

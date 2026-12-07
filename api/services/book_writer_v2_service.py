@@ -8,6 +8,7 @@ import asyncio
 import logging
 import json
 import os
+from pathlib import Path
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 
@@ -45,6 +46,53 @@ class BookWriterV2Service:
         self._active_projects: Dict[str, BookProject] = {}
         self._running_tasks: Dict[str, asyncio.Task] = {}
 
+    @staticmethod
+    def _load_draft_context(draft_file_id: str) -> str:
+        """Safely resolve and summarize an uploaded draft for pipeline continuation."""
+        if (
+            not draft_file_id
+            or "/" in draft_file_id
+            or "\\" in draft_file_id
+            or Path(draft_file_id).name != draft_file_id
+        ):
+            raise ValueError("Invalid draft_file_id")
+
+        upload_root = Path("data/uploads").resolve()
+        filepath = (upload_root / draft_file_id).resolve()
+        if not filepath.is_relative_to(upload_root) or not filepath.is_file():
+            raise ValueError("Draft file not found")
+
+        from core_v2.agents.ghostwriter.document_parser import DocumentParser
+
+        parsed = DocumentParser().parse_file(filepath)
+        chapter_lines = [
+            f"- Chapter {ch.chapter_number}: {ch.title} ({ch.word_count} words)"
+            for ch in parsed.chapters[:20]
+        ]
+        excerpt_parts: List[str] = []
+        if parsed.chapters:
+            first_text = parsed.chapters[0].content.strip()
+            if first_text:
+                excerpt_parts.append(first_text[:2000])
+            if len(parsed.chapters) > 1:
+                last_text = parsed.chapters[-1].content.strip()
+                if last_text:
+                    excerpt_parts.append(last_text[-2000:])
+        excerpt = "\n...\n".join(excerpt_parts)
+
+        lines = [
+            "=== EXISTING DRAFT TO CONTINUE FROM ===",
+            f"Filename: {parsed.filename}",
+            f"Chapters: {parsed.total_chapters}, Words: {parsed.total_words}",
+        ]
+        if chapter_lines:
+            lines.append("Existing chapters:")
+            lines.extend(chapter_lines)
+        if excerpt:
+            lines.append("Draft excerpt:")
+            lines.append(excerpt)
+        return "\n".join(lines)
+
     async def create_book(
         self,
         title: str,
@@ -58,8 +106,15 @@ class BookWriterV2Service:
         output_formats: List[str] = None,
         words_per_page: int = 300,
         sections_per_chapter: int = 4,
+        continue_from_draft: bool = False,
+        draft_file_id: Optional[str] = None,
     ) -> BookProject:
         """Create a new book project and start generation in background."""
+        effective_description = description
+        if continue_from_draft and draft_file_id:
+            draft_context = self._load_draft_context(draft_file_id)
+            effective_description = f"{description}\n\n{draft_context}"
+
         config = BookWriterConfig(
             words_per_page=words_per_page,
             default_sections_per_chapter=sections_per_chapter,
@@ -72,8 +127,8 @@ class BookWriterV2Service:
         )
 
         project = BookProject(
-            user_request=f"{title}: {description}",
-            user_description=description,
+            user_request=f"{title}: {effective_description}",
+            user_description=effective_description,
             status=BookStatus.CREATED,
         )
 
@@ -84,7 +139,7 @@ class BookWriterV2Service:
                 pipeline=pipeline,
                 project=project,
                 title=title,
-                description=description,
+                description=effective_description,
                 target_pages=target_pages,
                 genre=genre,
                 audience=audience,

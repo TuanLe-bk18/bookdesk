@@ -7,11 +7,11 @@ Thin routing layer; business logic lives in api/services/.
 import os
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from docx import Document as DocxDocument
 
-from api.deps import queue
+from api.deps import queue, get_current_user_id, is_auth_required
 from core.job_queue import JobStatus
 from core.batch_processor import read_document
 from core.post_formatting.heading_detector import HeadingDetector
@@ -30,7 +30,11 @@ ALLOWED_DOWNLOAD_FORMATS = {"docx", "pdf", "md", "txt", "html", "srt"}
 
 
 @router.get("/api/jobs/{job_id}/download/{format}")
-async def download_job_output(job_id: str, format: str):
+async def download_job_output(
+    job_id: str,
+    format: str,
+    user_id: str = Depends(get_current_user_id),
+):
     """Download translated output file with on-the-fly conversion."""
     if format not in ALLOWED_DOWNLOAD_FORMATS:
         raise HTTPException(
@@ -44,6 +48,8 @@ async def download_job_output(job_id: str, format: str):
             status_code=404,
             detail=f"Job '{job_id}' not found. Please check the job ID or view available jobs at /api/jobs"
         )
+    if is_auth_required() and getattr(job, "user_id", None) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if job.status != JobStatus.COMPLETED:
         status_messages = {
@@ -59,7 +65,10 @@ async def download_job_output(job_id: str, format: str):
             detail=f"Cannot download: {status_msg}. Only completed jobs can be downloaded."
         )
 
-    output_path = resolve_output_path(job.output_file)
+    try:
+        output_path = resolve_output_path(job.output_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     output_dir = output_path.parent
     base_name = output_path.stem
 
@@ -104,11 +113,17 @@ async def download_job_output(job_id: str, format: str):
 
 
 @router.get("/api/jobs/{job_id}/preview")
-async def get_job_preview(job_id: str, limit: int = 2000):
+async def get_job_preview(
+    job_id: str,
+    limit: int = 2000,
+    user_id: str = Depends(get_current_user_id),
+):
     """Get preview of translated output with structured formatting."""
     job = queue.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+    if is_auth_required() and getattr(job, "user_id", None) != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
 
     if job.status != JobStatus.COMPLETED:
         raise HTTPException(
@@ -116,7 +131,10 @@ async def get_job_preview(job_id: str, limit: int = 2000):
             detail=f"Cannot preview: Job status is '{job.status}'. Only completed jobs can be previewed."
         )
 
-    output_path = resolve_output_path(job.output_file)
+    try:
+        output_path = resolve_output_path(job.output_file)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
     if not output_path.exists():
         raise HTTPException(

@@ -107,6 +107,9 @@ class DocumentAnalyzer:
         """
         Decision logic for routing.
         """
+        if stats.requires_vision:
+            return ProcessingPipeline.VISION_ENHANCED
+
         if stats.is_scanned:
             return ProcessingPipeline.VISION_ENHANCED
         

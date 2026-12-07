@@ -66,16 +66,20 @@ export default function GlossaryDetailPage({
   };
 
   const handleExport = async () => {
-    const exportData = await glossaryApi.exportEntries(id);
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${glossary.name}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const exportData = await glossaryApi.exportEntries(id);
+      const blob = new Blob([JSON.stringify(exportData, null, 2)], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${glossary.name}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Failed to export glossary:", err);
+    }
   };
 
   const handleImport = () => {

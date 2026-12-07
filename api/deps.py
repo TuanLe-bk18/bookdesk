@@ -159,36 +159,109 @@ logger.info("APS Service pre-initialized (awaiting BatchProcessor)")
 
 # --- User ID helper (multi-tenancy) ---
 
-async def get_current_user_id(
-    x_session_token: Optional[str] = Header(None, alias="X-Session-Token"),
-) -> str:
-    """
-    FastAPI dependency: resolve the caller's user_id from the session token.
-
-    Security contract:
-    - When session auth is DISABLED (the development default), returns
-      ``"default_user"`` so local dev needs no token.
-    - When session auth is ENABLED (production/beta), a MISSING or INVALID token
-      is rejected with HTTP 401. It must NEVER silently fall through to
-      ``"default_user"`` — that fail-open granted anonymous callers full access
-      to every per-user route even with authentication turned on.
-    """
-    # A misconfigured settings object is a hard error (surfaces as 500), never a
-    # silent open. get_settings() is a plain accessor and should not raise.
+def is_auth_required() -> bool:
+    """Return True whenever production/session/API-key auth must be enforced."""
     from config.settings import get_settings
 
-    if not get_settings().session_auth_enabled:
+    settings = get_settings()
+    sec_mode = (getattr(settings, "security_mode", "development") or "development").strip().lower()
+    return bool(
+        getattr(settings, "session_auth_enabled", False)
+        or getattr(settings, "api_key_auth_enabled", False)
+        or sec_mode == "production"
+    )
+
+
+def _resolve_authenticated_identity(
+    x_session_token: Optional[str] = None,
+    authorization: Optional[str] = None,
+    x_api_key: Optional[str] = None,
+) -> tuple[str, Optional[str]]:
+    """Verify credentials across Session, Bearer JWT, and X-API-Key.
+
+    Returns (user_id, role_str_or_none). Raises HTTPException(401) if missing/invalid.
+    """
+    session_token = x_session_token if isinstance(x_session_token, str) and x_session_token else None
+    auth_header = authorization if isinstance(authorization, str) and authorization else None
+    api_key_val = x_api_key if isinstance(x_api_key, str) and x_api_key else None
+
+    if session_token:
+        from api.security import security_manager
+
+        try:
+            session = security_manager.validate_session(session_token)
+            return str(session.user_id), None
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid or expired session")
+
+    if auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header[7:].strip()
+        if not token:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+        try:
+            from core.auth import get_auth_service
+
+            payload = get_auth_service().verify_access_token(token)
+            role_val = payload.role.value if hasattr(payload.role, "value") else str(payload.role)
+            return str(payload.sub), role_val
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+    if api_key_val:
+        try:
+            from core.api_keys.service import get_api_key_service
+
+            key_obj = get_api_key_service().validate_key(api_key_val)
+            if not key_obj:
+                raise HTTPException(status_code=401, detail="Invalid or expired API key")
+            return str(key_obj.user_id), None
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid or expired API key")
+
+    raise HTTPException(status_code=401, detail="Authentication required")
+
+
+async def get_current_user_id(
+    x_session_token: Optional[str] = Header(None, alias="X-Session-Token"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+) -> str:
+    """
+    FastAPI dependency: resolve the caller's user_id from Session, JWT Bearer, or API key.
+
+    Security contract:
+    - When auth is DISABLED (development/internal default), returns ``"default_user"``.
+    - When auth is ENABLED (production or session/api-key auth enabled), missing or invalid
+      credentials are rejected with HTTP 401. Never fails open.
+    """
+    if not is_auth_required():
         return "default_user"
 
-    # Auth is enforced from here on — no path may return "default_user".
-    if not x_session_token:
-        raise HTTPException(status_code=401, detail="Authentication required")
+    user_id, _ = _resolve_authenticated_identity(x_session_token, authorization, x_api_key)
+    return user_id
 
-    from api.security import security_manager
 
-    try:
-        session = security_manager.validate_session(x_session_token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired session")
+async def require_admin_user_id(
+    x_session_token: Optional[str] = Header(None, alias="X-Session-Token"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
+) -> str:
+    """Require admin privileges when auth is enabled; no-op in dev mode."""
+    if not is_auth_required():
+        return "default_user"
 
-    return session.user_id
+    user_id, role_val = _resolve_authenticated_identity(x_session_token, authorization, x_api_key)
+    if role_val is None:
+        try:
+            from core.auth import get_auth_service
+
+            user = get_auth_service().get_user(int(user_id))
+            role_val = user.role.value if user and hasattr(user.role, "value") else (str(user.role) if user else None)
+        except Exception:
+            role_val = None
+
+    if role_val != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return user_id

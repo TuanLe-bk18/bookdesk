@@ -1,6 +1,6 @@
 "use client";
 
-import { Scene } from "@/lib/screenplay/types";
+import { Scene, SceneElement } from "@/lib/screenplay/types";
 import { DialogueBlock } from "./DialogueBlock";
 import { ActionBlock } from "./ActionBlock";
 
@@ -9,22 +9,24 @@ interface ScenePanelProps {
 }
 
 function isDialogue(
-  el: Scene["elements"][number]
+  el: SceneElement
 ): el is { character: string; dialogue: string; parenthetical?: string } {
   return "character" in el && "dialogue" in el;
 }
 
 export function ScenePanel({ scene }: ScenePanelProps) {
+  const headingText =
+    typeof scene.heading === "string"
+      ? scene.heading
+      : `${scene.heading.int_ext}. ${scene.heading.location} - ${scene.heading.time}`;
+
   return (
     <div className="screenplay-scene-panel">
       <div className="screenplay-scene-heading">
         <span className="screenplay-scene-number">
           {scene.scene_number}.
         </span>
-        <span className="screenplay-scene-slug">
-          {scene.heading.int_ext}. {scene.heading.location} -{" "}
-          {scene.heading.time}
-        </span>
+        <span className="screenplay-scene-slug">{headingText}</span>
       </div>
 
       <div className="screenplay-scene-meta">

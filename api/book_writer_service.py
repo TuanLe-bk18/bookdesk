@@ -132,16 +132,36 @@ class BookWriterService:
         """List all book projects."""
         return self.repo.list_projects(limit, offset)
 
+    @staticmethod
+    def _validate_book_id(book_id: str) -> str:
+        """Ensure book_id is a safe single-segment identifier."""
+        import re
+        if not book_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", book_id):
+            raise ValueError(f"Invalid book_id: {book_id!r}")
+        return book_id
+
+    def _safe_book_dir(self, book_id: str) -> Path:
+        self._validate_book_id(book_id)
+        base_dir = Path(self.data_dir).resolve()
+        project_dir = (base_dir / book_id).resolve()
+        if not project_dir.is_relative_to(base_dir) or project_dir == base_dir:
+            raise ValueError("Invalid book project path")
+        return project_dir
+
     async def delete_project(self, book_id: str) -> bool:
         """Delete a book project and cancel running tasks."""
+        project_dir = self._safe_book_dir(book_id)
+        existing = self.repo.get_project(book_id)
+        if not existing:
+            return False
+
         if book_id in self._running_tasks:
             self._running_tasks[book_id].cancel()
             del self._running_tasks[book_id]
 
-        # Clean up files
+        # Clean up files only after confirming the project exists and path is contained
         import shutil
-        project_dir = os.path.join(self.data_dir, book_id)
-        if os.path.exists(project_dir):
+        if project_dir.exists():
             shutil.rmtree(project_dir)
 
         return self.repo.delete_project(book_id)
@@ -478,10 +498,17 @@ class BookWriterService:
 
     async def _load_draft_file(self, file_id: str) -> str:
         """Load draft from uploaded file (via Publisher Pro's file system)."""
+        if not file_id or Path(file_id).name != file_id or file_id in (".", ".."):
+            raise ValueError(f"Invalid draft_file_id: {file_id!r}")
+
         # Check common upload locations
         for dir_path in ["data/uploads", "uploads", "/tmp/uploads"]:
-            path = os.path.join(dir_path, file_id)
-            if os.path.exists(path):
+            base_dir = Path(dir_path).resolve()
+            path_obj = (base_dir / file_id).resolve()
+            if not path_obj.is_relative_to(base_dir) or path_obj == base_dir:
+                continue
+            if path_obj.exists() and path_obj.is_file():
+                path = str(path_obj)
                 # Try text extraction based on extension
                 if path.endswith((".txt", ".md")):
                     with open(path, "r", encoding="utf-8") as f:
